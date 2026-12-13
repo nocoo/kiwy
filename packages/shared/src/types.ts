@@ -111,6 +111,7 @@ export interface PublicModel {
 	runtimeId: string
 	weightAssetId: string
 	upstreamModelRef: string
+	sourceRepo?: string
 	capabilities: ModelCapabilities
 	defaults: Record<string, unknown>
 	enabled: boolean

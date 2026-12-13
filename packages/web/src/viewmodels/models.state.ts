@@ -95,3 +95,47 @@ export function weightStatusTone(status: WeightStatus): SemanticTone {
 			return 'danger'
 	}
 }
+
+export function hasWeightUpdate(model: PublicModel): boolean {
+	return Boolean(model.latestRemoteRevision && model.latestRemoteRevision !== model.activeRevision)
+}
+
+export function buildUpgradeAgentPrompt(model: PublicModel): string {
+	const targetRev = model.latestRemoteRevision ?? 'main'
+	const repo = model.sourceRepo || model.upstreamModelRef
+	const stageDir = `/tmp/kiwy-upgrade-${model.weightAssetId}`
+	return [
+		`Upgrade Kiwy local model \`${model.id}\` (${model.displayName}) to the latest upstream revision and verify live inference.`,
+		'',
+		'## Context',
+		'- Repo: `~/workspace/personal/kiwy`',
+		`- Managed store: \`~/.kiwy/weights/\` (snapshots) & \`~/.kiwy/runtimes/${model.runtimeId}/.venv\``,
+		`- Model ID: \`${model.id}\` (task: \`${model.task}\`, runtime: \`${model.runtimeId}\`)`,
+		`- Weight Asset ID: \`${model.weightAssetId}\``,
+		`- Upstream Repo: \`${repo}\``,
+		`- Revision: \`${model.activeRevision}\` -> \`${targetRev}\``,
+		`- Quantization: \`${model.quantization ?? 'Native'}\``,
+		'',
+		'## Steps',
+		`1. Download the target Hugging Face snapshot into \`${stageDir}\` (use local proxy if needed):`,
+		'   ```bash',
+		`   rm -rf ${stageDir}`,
+		`   hf download ${repo} --revision ${targetRev} --local-dir ${stageDir}`,
+		'   ```',
+		'2. Atomically upgrade the weight via Kiwy Control Plane (supports automatic rollback on failure):',
+		'   ```bash',
+		`   curl -sf -X POST http://127.0.0.1:37070/api/weights/${model.weightAssetId}/upgrade \\`,
+		'     -H "Content-Type: application/json" \\',
+		`     -d '{"newRevision":"${targetRev}","sourceDir":"${stageDir}"}'`,
+		'   ```',
+		'3. Verify SHA-256 manifest, run live MLX inference smoke, and GC old unreferenced blobs:',
+		'   ```bash',
+		'   cd ~/workspace/personal/kiwy',
+		`   bun run kiwy -- weights verify ${model.weightAssetId}`,
+		`   bun run kiwy -- smoke ${model.id}`,
+		'   bun run kiwy -- weights gc',
+		`   rm -rf ${stageDir}`,
+		'   ```',
+		'4. If the new snapshot requires a newer Python engine version, update `scripts/setup-runtimes.ts`, rebuild via `bun run runtimes:setup` (never `mv .venv/`), and re-run `bun run check && bun run test:unit && bun run test:workers`.',
+	].join('\n')
+}

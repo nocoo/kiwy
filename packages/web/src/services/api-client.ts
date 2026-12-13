@@ -84,6 +84,19 @@ export const kiwyApi = {
 			updateAvailable: boolean
 		}>(`/api/weights/${encodeURIComponent(assetId)}/check-update`, { method: 'POST' }),
 
+	upgradeWeight: (
+		assetId: string,
+		body: { newRevision: string; sourceDir: string; quantization?: string | null },
+	) =>
+		requestJson<{ weight: { id: string; activeRevision: string } }>(
+			`/api/weights/${encodeURIComponent(assetId)}/upgrade`,
+			{
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(body),
+			},
+		),
+
 	getDeletePreview: (assetId: string) =>
 		requestJson<DeletePreviewResponse>(
 			`/api/weights/${encodeURIComponent(assetId)}/delete-preview`,

@@ -153,6 +153,20 @@ export function App() {
 		}
 	}
 
+	const handleUpgradeWeight = async (assetId: string, newRevision: string, sourceDir: string) => {
+		setBusyId(`upgrade:${assetId}`)
+		try {
+			const res = await kiwyApi.upgradeWeight(assetId, { newRevision, sourceDir })
+			toast.success(`Upgraded ${res.weight.id} to ${res.weight.activeRevision}`)
+			await refreshAll()
+		} catch (error) {
+			toast.danger(error instanceof Error ? error.message : 'Upgrade failed')
+			throw error
+		} finally {
+			setBusyId(null)
+		}
+	}
+
 	const handleDeleteWeight = async (assetId: string) => {
 		setBusyId(`delete:${assetId}`)
 		try {
@@ -202,6 +216,8 @@ export function App() {
 								onRuntimeAction={handleRuntimeAction}
 								onVerifyWeight={handleVerifyWeight}
 								onCheckUpdate={handleCheckUpdate}
+								onUpgradeWeight={handleUpgradeWeight}
+								onCopyPromptSuccess={() => toast.success('Agent upgrade prompt copied')}
 								onRequestDeletePreview={(id) => kiwyApi.getDeletePreview(id)}
 								onConfirmDeleteWeight={handleDeleteWeight}
 								onSaveAlias={async (alias, target, desc) => {

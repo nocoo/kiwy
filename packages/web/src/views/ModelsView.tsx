@@ -9,6 +9,14 @@ import { Badge } from '@nocoo/basalt/components/badge'
 import { Button } from '@nocoo/basalt/components/button'
 import { Code } from '@nocoo/basalt/components/code'
 import { ConfirmDialog } from '@nocoo/basalt/components/confirm-dialog'
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from '@nocoo/basalt/components/dialog'
 import { Empty } from '@nocoo/basalt/components/empty'
 import { Input } from '@nocoo/basalt/components/input'
 import { LayerCard } from '@nocoo/basalt/components/layer-card'
@@ -28,9 +36,13 @@ import {
 	TableHeader,
 	TableRow,
 } from '@nocoo/basalt/components/table'
+import { Textarea } from '@nocoo/basalt/components/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@nocoo/basalt/components/tooltip'
 import {
 	ArrowRight,
+	ArrowUpCircle,
+	Check,
+	Copy,
 	Play,
 	Plus,
 	RefreshCw,
@@ -52,7 +64,9 @@ import {
 } from '../viewmodels/badge-format.state.ts'
 import {
 	type ModelFilterState,
+	buildUpgradeAgentPrompt,
 	filterAndSortModels,
+	hasWeightUpdate,
 	summarizeCapabilities,
 } from '../viewmodels/models.state.ts'
 
@@ -93,6 +107,8 @@ export function ModelsView({
 	onRuntimeAction,
 	onVerifyWeight,
 	onCheckUpdate,
+	onUpgradeWeight,
+	onCopyPromptSuccess,
 	onRequestDeletePreview,
 	onConfirmDeleteWeight,
 	onSaveAlias,
@@ -107,6 +123,8 @@ export function ModelsView({
 	) => Promise<void>
 	onVerifyWeight: (assetId: string) => Promise<void>
 	onCheckUpdate: (assetId: string) => Promise<void>
+	onUpgradeWeight: (assetId: string, newRevision: string, sourceDir: string) => Promise<void>
+	onCopyPromptSuccess: () => void
 	onRequestDeletePreview: (assetId: string) => Promise<DeletePreviewResponse>
 	onConfirmDeleteWeight: (assetId: string) => Promise<void>
 	onSaveAlias: (alias: string, targetModelId: string, description: string) => Promise<void>
@@ -118,10 +136,36 @@ export function ModelsView({
 		sortBy: 'size',
 	})
 	const [deleteTarget, setDeleteTarget] = useState<DeletePreviewResponse | null>(null)
+	const [upgradeTarget, setUpgradeTarget] = useState<PublicModel | null>(null)
+	const [localSourceDir, setLocalSourceDir] = useState('')
+	const [promptCopied, setPromptCopied] = useState(false)
 	const [newAliasName, setNewAliasName] = useState('')
 	const [newAliasTarget, setNewAliasTarget] = useState('')
 
 	const visibleModels = filterAndSortModels(models, filter)
+
+	const openUpgrade = (model: PublicModel) => {
+		setUpgradeTarget(model)
+		setLocalSourceDir(`/tmp/kiwy-upgrade-${model.weightAssetId}`)
+		setPromptCopied(false)
+	}
+
+	const handleCopyUpgradePrompt = async () => {
+		if (!upgradeTarget) return
+		await navigator.clipboard.writeText(buildUpgradeAgentPrompt(upgradeTarget))
+		setPromptCopied(true)
+		onCopyPromptSuccess()
+	}
+
+	const handleApplyLocalUpgrade = async () => {
+		if (!upgradeTarget || !upgradeTarget.latestRemoteRevision || !localSourceDir.trim()) return
+		await onUpgradeWeight(
+			upgradeTarget.weightAssetId,
+			upgradeTarget.latestRemoteRevision,
+			localSourceDir.trim(),
+		)
+		setUpgradeTarget(null)
+	}
 
 	const openDelete = async (assetId: string) => {
 		setDeleteTarget(await onRequestDeletePreview(assetId))
@@ -244,10 +288,16 @@ export function ModelsView({
 														{formatShortRevision(model.activeRevision)}
 													</span>
 													<span className="text-basalt-muted-foreground">{model.license}</span>
-													{model.latestRemoteRevision && (
-														<Badge tone="info" className="w-fit">
-															Update Available
-														</Badge>
+													{hasWeightUpdate(model) && (
+														<button
+															type="button"
+															onClick={() => openUpgrade(model)}
+															className="w-fit cursor-pointer"
+														>
+															<Badge tone="warning" className="w-fit">
+																Update · {formatShortRevision(model.latestRemoteRevision ?? '')}
+															</Badge>
+														</button>
 													)}
 												</div>
 											</TableCell>
@@ -302,6 +352,15 @@ export function ModelsView({
 													>
 														<RefreshCw className="size-4" />
 													</IconAction>
+													{hasWeightUpdate(model) && (
+														<IconAction
+															label={`Upgrade ${model.id}`}
+															loading={busyId === `upgrade:${model.weightAssetId}`}
+															onClick={() => openUpgrade(model)}
+														>
+															<ArrowUpCircle className="size-4 text-basalt-warning" />
+														</IconAction>
+													)}
 													<IconAction
 														label={`Delete ${model.id}`}
 														onClick={() => void openDelete(model.weightAssetId)}
@@ -423,6 +482,77 @@ export function ModelsView({
 					</LayerCard.Body>
 				</LayerCard>
 			</div>
+
+			<Dialog
+				open={upgradeTarget !== null}
+				onOpenChange={(open) => {
+					if (!open) setUpgradeTarget(null)
+				}}
+			>
+				<DialogContent className="max-w-2xl">
+					<DialogHeader>
+						<DialogTitle>Upgrade {upgradeTarget?.displayName ?? ''}</DialogTitle>
+						<DialogDescription>
+							{upgradeTarget
+								? `${upgradeTarget.sourceRepo ?? upgradeTarget.upstreamModelRef} · ${formatShortRevision(upgradeTarget.activeRevision)} → ${formatShortRevision(upgradeTarget.latestRemoteRevision ?? '')}`
+								: ''}
+						</DialogDescription>
+					</DialogHeader>
+					{upgradeTarget && (
+						<div className="space-y-4">
+							<div className="space-y-2">
+								<div className="flex items-center justify-between gap-2">
+									<span className="text-basalt-xs font-medium text-basalt-muted-foreground">
+										Agent Upgrade Prompt (includes repo paths, API &amp; smoke tests)
+									</span>
+									<Button
+										size="sm"
+										variant="default"
+										onClick={() => void handleCopyUpgradePrompt()}
+									>
+										{promptCopied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+										{promptCopied ? 'Copied' : 'Copy Agent Prompt'}
+									</Button>
+								</div>
+								<Textarea
+									readOnly
+									rows={12}
+									value={buildUpgradeAgentPrompt(upgradeTarget)}
+									className="font-mono text-basalt-xs"
+								/>
+							</div>
+							<div className="space-y-2 border-t border-basalt-border/60 pt-3">
+								<span className="text-basalt-xs font-medium text-basalt-muted-foreground">
+									Or apply directly from an already-downloaded local snapshot directory:
+								</span>
+								<div className="flex flex-wrap items-center gap-2">
+									<Input
+										value={localSourceDir}
+										onChange={(e) => setLocalSourceDir(e.target.value)}
+										placeholder={`/tmp/kiwy-upgrade-${upgradeTarget.weightAssetId}`}
+										aria-label="Local snapshot directory"
+										className="min-w-0 flex-1 font-mono text-basalt-xs"
+									/>
+									<Button
+										size="sm"
+										variant="outline"
+										disabled={!localSourceDir.trim()}
+										loading={busyId === `upgrade:${upgradeTarget.weightAssetId}`}
+										onClick={() => void handleApplyLocalUpgrade()}
+									>
+										Apply Local Upgrade
+									</Button>
+								</div>
+							</div>
+						</div>
+					)}
+					<DialogFooter>
+						<Button variant="ghost" onClick={() => setUpgradeTarget(null)}>
+							Close
+						</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
 
 			<ConfirmDialog
 				open={deleteTarget !== null}

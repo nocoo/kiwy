@@ -13,7 +13,9 @@ import {
 	jobStatusTone,
 } from '../../src/viewmodels/activity.state.ts'
 import {
+	buildUpgradeAgentPrompt,
 	filterAndSortModels,
+	hasWeightUpdate,
 	runtimeStatusTone,
 	summarizeCapabilities,
 	weightStatusTone,
@@ -261,6 +263,20 @@ describe('Web MVVM zero-DOM ViewModels', () => {
 		expect(weightStatusTone('installed')).toBe('success')
 		expect(weightStatusTone('upgrading')).toBe('warning')
 		expect(weightStatusTone('corrupted')).toBe('danger')
+
+		expect(hasWeightUpdate(sampleStt)).toBe(false)
+		expect(hasWeightUpdate({ ...sampleStt, latestRemoteRevision: 'rev1' })).toBe(false)
+		const updatable: PublicModel = {
+			...sampleStt,
+			sourceRepo: 'mlx-community/whisper-large-v3-turbo',
+			latestRemoteRevision: 'abc12345def67890',
+		}
+		expect(hasWeightUpdate(updatable)).toBe(true)
+		const prompt = buildUpgradeAgentPrompt(updatable)
+		expect(prompt).toContain('mlx-community/whisper-large-v3-turbo')
+		expect(prompt).toContain('abc12345def67890')
+		expect(prompt).toContain('/api/weights/w-whisper/upgrade')
+		expect(prompt).toContain('bun run kiwy -- smoke whisper-large-v3-turbo')
 	})
 
 	test('filters usage events, computes job progress, and validates playground helpers', () => {

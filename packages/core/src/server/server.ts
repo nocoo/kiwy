@@ -202,6 +202,7 @@ export class KiwyApp {
 			runtimeId: model.runtimeId,
 			weightAssetId: model.weightAssetId,
 			upstreamModelRef: model.upstreamModelRef,
+			sourceRepo: weight?.sourceRepo ?? model.upstreamModelRef,
 			capabilities: model.capabilities,
 			defaults: model.defaults,
 			enabled: model.enabled,
