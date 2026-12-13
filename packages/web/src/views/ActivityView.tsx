@@ -3,7 +3,6 @@ import {
 	type PublicModel,
 	type PublicVoiceProfile,
 	type UsageEvent,
-	type UsageSummaryResponse,
 	formatDurationMs,
 	formatRtfx,
 } from '@kiwy/shared'
@@ -12,7 +11,6 @@ import { Button } from '@nocoo/basalt/components/button'
 import {
 	ANIMATION_PROPS,
 	AXIS_CONFIG,
-	BAR_RADIUS,
 	ChartFrame,
 	GRID_PROPS,
 	RESPONSIVE_CONTAINER_PROPS,
@@ -42,12 +40,21 @@ import {
 import { Textarea } from '@nocoo/basalt/components/textarea'
 import { Play, RefreshCw, Square } from '@nocoo/basalt/icons'
 import { useState } from 'react'
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import {
+	CartesianGrid,
+	Legend,
+	Line,
+	LineChart,
+	ResponsiveContainer,
+	Tooltip,
+	XAxis,
+	YAxis,
+} from 'recharts'
 import { CardHeading } from '../components/CardHeading.tsx'
 import { WorkspacePageHeader } from '../components/WorkspacePageHeader.tsx'
 import {
 	type UsageFilterState,
-	buildUsageChartPoints,
+	buildUsageTimeSeries,
 	computeJobProgressPercent,
 	filterUsageEvents,
 	jobStatusTone,
@@ -59,12 +66,22 @@ import {
 	requestOutcomeTone,
 } from '../viewmodels/badge-format.state.ts'
 
+const MODEL_LINE_COLORS = [
+	chart.primary,
+	chart.rose,
+	chart.green,
+	chart.amber,
+	chart.purple,
+	chart.teal,
+	chart.orange,
+	chart.indigo,
+] as const
+
 export function ActivityView({
 	models,
 	voices,
 	jobs,
 	events,
-	summary,
 	onSubmitJob,
 	onCancelJob,
 	onResumeJob,
@@ -74,7 +91,6 @@ export function ActivityView({
 	voices: readonly PublicVoiceProfile[]
 	jobs: readonly PublicJobRecord[]
 	events: readonly UsageEvent[]
-	summary: UsageSummaryResponse | null
 	onSubmitJob: (params: {
 		model: string
 		voice?: string
@@ -103,7 +119,7 @@ export function ActivityView({
 	})
 
 	const visibleEvents = filterUsageEvents(events, usageFilter)
-	const chartData = buildUsageChartPoints(summary)
+	const timeSeries = buildUsageTimeSeries(visibleEvents)
 
 	const handleSubmit = async () => {
 		if (!script.trim()) return
@@ -282,32 +298,38 @@ export function ActivityView({
 				</LayerCard.Body>
 			</LayerCard>
 
-			{chartData.length > 0 && (
+			{timeSeries.points.length > 0 && (
 				<LayerCard>
-					<CardHeading title="Calls by Model" description="Total invocations per managed model." />
+					<CardHeading
+						title="Calls by Model Over Time"
+						description="Per-model invocation timeline color-coded by logical model."
+					/>
 					<LayerCard.Body>
-						<ChartFrame ariaLabel="Calls by model" size="md">
+						<ChartFrame ariaLabel="Calls by model over time" size="md">
 							<ResponsiveContainer {...RESPONSIVE_CONTAINER_PROPS}>
-								<BarChart
-									data={chartData}
-									layout="vertical"
-									margin={{ top: 4, right: 16, left: 0, bottom: 0 }}
+								<LineChart
+									data={timeSeries.points}
+									margin={{ top: 8, right: 16, left: 0, bottom: 0 }}
 								>
-									<CartesianGrid {...GRID_PROPS} horizontal={false} vertical />
-									<XAxis type="number" {...AXIS_CONFIG} allowDecimals={false} />
-									<YAxis type="category" dataKey="modelId" width={176} {...AXIS_CONFIG} />
-									<Tooltip
-										{...chartTooltipProps({ cursor: 'bar' })}
-										formatter={(value: unknown) => [`${value} calls`, 'Calls']}
-									/>
-									<Bar
-										dataKey="calls"
-										fill={chart.teal}
-										radius={BAR_RADIUS.horizontal}
-										maxBarSize={20}
-										{...ANIMATION_PROPS}
-									/>
-								</BarChart>
+									<CartesianGrid {...GRID_PROPS} vertical={false} />
+									<XAxis dataKey="time" {...AXIS_CONFIG} />
+									<YAxis {...AXIS_CONFIG} allowDecimals={false} width={36} />
+									<Tooltip {...chartTooltipProps({ cursor: 'line' })} />
+									<Legend wrapperStyle={{ fontSize: 12, paddingTop: 8 }} />
+									{timeSeries.modelIds.map((modelId, index) => (
+										<Line
+											key={modelId}
+											type="monotone"
+											dataKey={modelId}
+											name={modelId}
+											stroke={MODEL_LINE_COLORS[index % MODEL_LINE_COLORS.length]}
+											strokeWidth={2}
+											dot={{ r: 3 }}
+											activeDot={{ r: 5 }}
+											{...ANIMATION_PROPS}
+										/>
+									))}
+								</LineChart>
 							</ResponsiveContainer>
 						</ChartFrame>
 					</LayerCard.Body>

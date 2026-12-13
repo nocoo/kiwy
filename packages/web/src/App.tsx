@@ -312,7 +312,6 @@ export function App() {
 								voices={voices}
 								jobs={jobs}
 								events={usageEvents}
-								summary={usageSummary}
 								onSubmitJob={async (params) => {
 									const res = await kiwyApi.submitLongformJob(params)
 									toast.success(`Submitted longform job ${res.job.id}`)

@@ -7,7 +7,7 @@ import type {
 	UsageEvent,
 } from '@kiwy/shared'
 import {
-	buildUsageChartPoints,
+	buildUsageTimeSeries,
 	computeJobProgressPercent,
 	filterUsageEvents,
 	jobStatusTone,
@@ -374,16 +374,24 @@ describe('Web MVVM zero-DOM ViewModels', () => {
 		expect(jobStatusTone('failed')).toBe('danger')
 		expect(jobStatusTone('cancelled')).toBe('neutral')
 
-		expect(buildUsageChartPoints(null)).toEqual([])
-		expect(
-			buildUsageChartPoints({
-				totalCalls: 25,
-				callsLast30Days: 20,
-				totalAudioDurationMs: 60000,
-				byModel: [sampleStt.usage],
-				byCaller: [],
-			}),
-		).toEqual([{ modelId: 'whisper-large-v3-turbo', calls: 25, avgRtfx: 18.5 }])
+		expect(buildUsageTimeSeries([])).toEqual({ modelIds: [], points: [] })
+		const minuteSeries = buildUsageTimeSeries(events)
+		expect(minuteSeries.modelIds).toEqual(['fish-drama-3', 'whisper-large-v3-turbo'])
+		expect(minuteSeries.points.length).toBe(2)
+		const [ev0, ev1] = events
+		if (ev0 && ev1) {
+			const daySeries = buildUsageTimeSeries([
+				{ ...ev0, createdAt: '2026-12-01T10:00:00Z' },
+				{ ...ev1, createdAt: '2026-12-05T14:00:00Z' },
+			])
+			expect(daySeries.points.map((p) => p.time)).toEqual(['12-01', '12-05'])
+			const hourSeries = buildUsageTimeSeries([
+				{ ...ev0, createdAt: '2026-12-13T08:00:00Z' },
+				{ ...ev1, createdAt: '2026-12-13T12:00:00Z' },
+				{ ...ev0, createdAt: 'invalid-date' },
+			])
+			expect(hourSeries.points.length).toBe(2)
+		}
 
 		const wav = createBrowserTestWav(500, 16000)
 		expect(wav.byteLength).toBe(44 + 16000)
