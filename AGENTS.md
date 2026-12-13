@@ -29,6 +29,11 @@ Follows `system1-quality` ([quality-slots.yml](.github/workflows/quality-slots.y
 - `L1 Unit`: `90/85` per-file on core + ViewModels (excludes `.tsx`, types, barrels, mock), plus mock Python worker tests.
 - `L2 Runtime`: `N/A` (Bun local daemon); real MLX smoke and legacy migration are `manual`.
 
+## Skills
+
+- `kiwy-gateway` ([SKILL.md](.agents/skills/kiwy-gateway/SKILL.md)): operate loopback STT/TTS gateway, voices, async jobs, and consumer onboarding.
+- `kiwy-models` ([SKILL.md](.agents/skills/kiwy-models/SKILL.md)): manage local weights, isolated `uv` workers, GC, and model onboarding.
+
 ## Resources & Isolation
 
 | Lane | Endpoint / State | Boundary |

@@ -1,0 +1,96 @@
+---
+name: kiwy-gateway
+description: "Operate Kiwy loopback STT/TTS gateway, call /v1/* and /api/jobs/tts, manage voices, and onboard consumers."
+---
+
+# Kiwy Loopback STT & TTS Gateway
+
+Kiwy is a local-only, loopback (`127.0.0.1`) OpenAI-compatible STT & TTS gateway and control plane. All callers address models and reference voices exclusively by logical IDs or aliases and never see host filesystem paths.
+
+## Endpoints & Auth
+
+| Surface | URL | Purpose |
+| --- | --- | --- |
+| OpenAI Data Plane | `http://127.0.0.1:37070/v1` | `/v1/models`, `/v1/audio/transcriptions`, `/v1/audio/speech` |
+| Control Plane & Jobs | `http://127.0.0.1:37070/api` | `/api/live`, `/api/voices/*`, `/api/jobs/tts`, `/api/weights/*`, `/api/usage/*` |
+| Web Dashboard | `https://kiwy.dev.hexly.ai` (`:7070`) | Storage accounting, models, playground, voices, jobs, usage |
+
+- Loopback-only (`127.0.0.1`) with no auth; `Authorization: Bearer <placeholder>` is silently accepted for OpenAI SDK compatibility.
+- Always attach `X-Kiwy-Caller: <app-name>` (e.g. `speedo`, `roso`, `fish-drama-podcast`, `magpie`) so usage analytics and 30-day cold-model detection attribute traffic accurately.
+
+## Daily Gateway Operations
+
+Run from `/Users/nocoo/workspace/personal/kiwy`:
+
+```sh
+bun run dev                                   # Start daemon (:37070) + Web UI (https://kiwy.dev.hexly.ai)
+bun run kiwy -- serve --port 37070            # Headless daemon only
+bun run kiwy -- status                        # Managed models, weights, voices, reclaimable disk
+bun run kiwy -- models                        # Registered logical models, aliases, runtime status
+bun run kiwy -- voices                        # Managed reference voices and transcript verification status
+bun run kiwy -- smoke whisper-large-v3-turbo  # Live local MLX smoke check on a specific model
+```
+
+Quick HTTP probes:
+
+```sh
+curl -sf http://127.0.0.1:37070/api/live
+curl -sf http://127.0.0.1:37070/v1/models | jq '.data[] | {id, task: .kiwy.task, status: .kiwy.runtimeStatus, capabilities: .kiwy.capabilities}'
+```
+
+## Core API Flows
+
+### 1. Batch STT (`POST /v1/audio/transcriptions`)
+
+```sh
+curl -sf -X POST http://127.0.0.1:37070/v1/audio/transcriptions \
+  -H "X-Kiwy-Caller: my-app" \
+  -F "file=@sample.wav" \
+  -F "model=stt/default" \
+  -F "response_format=verbose_json" \
+  -F "timestamp_granularities[]=word"
+```
+
+- Logical aliases: `stt/default` (`whisper-large-v3-turbo`), `stt/fast` (`cohere-transcribe-2.0-nano`), or any model ID from `GET /v1/models`.
+- Response headers: `X-Decode-Ms` (engine decode time), optional `X-Kiwy-Queue-Ms` (cold-start wait), and `X-Kiwy-Warnings` (e.g. `prompt_ignored` or `word_timestamps_unsupported`).
+- Batch STT models declare `streaming: false`; never emulate streaming with sliding windows.
+
+### 2. Short Sync TTS (`POST /v1/audio/speech`)
+
+```sh
+curl -sf -X POST http://127.0.0.1:37070/v1/audio/speech \
+  -H "Content-Type: application/json" \
+  -H "X-Kiwy-Caller: my-app" \
+  -d '{"model":"tts/default","voice":"lizheng","input":"Hello from Kiwy.","response_format":"wav"}' \
+  --output out.wav
+```
+
+- Preserves native `44100 Hz` mono PCM16 WAV by default (`X-Audio-Sample-Rate: 44100`); transcoding via `ffmpeg` runs only when `response_format` or `sample_rate` explicitly requests it.
+- Inputs exceeding the sync token guard (160 tokens) return `400 input_too_long_for_sync` — route long scripts to `/api/jobs/tts`.
+
+### 3. Longform Async TTS (`POST /api/jobs/tts`)
+
+```sh
+# Submit resumable longform job with optional local STT verification
+curl -sf -X POST http://127.0.0.1:37070/api/jobs/tts \
+  -H "Content-Type: application/json" \
+  -H "X-Kiwy-Caller: my-app" \
+  -d '{"model":"fish-drama-3","voice":"lizheng","verifySttModel":"stt/default","preset":"podcast-target-v2","input":"..."}'
+
+# Stream progress, resume after interruption, download master audio & STT diff report
+curl -N  http://127.0.0.1:37070/api/jobs/<job_id>/events
+curl -sf -X POST http://127.0.0.1:37070/api/jobs/<job_id>/resume
+curl -sf -o master.wav http://127.0.0.1:37070/api/jobs/<job_id>/artifacts/master.wav
+curl -sf http://127.0.0.1:37070/api/jobs/<job_id>/artifacts/verify.json | jq .
+```
+
+### 4. Reference Voices (`/api/voices`)
+
+- List voices: `GET /api/voices` (currently `lizheng`, `liufei`, `shuangkuaisisi`, `longlangmoyue`, `longyingdielin`).
+- Upload WAV via `POST /api/voices`, auto-draft transcript via `POST /api/voices/:id/transcribe` (uses local STT), and verify in `https://kiwy.dev.hexly.ai/voices` to lock SHA-256 integrity.
+
+## Consumer Onboarding Rules
+
+- Reference models/voices strictly by logical ID or alias; never leak `~/.kiwy/` or host paths into consumer configs.
+- Handle `503 memory_budget_exceeded` gracefully when heavy `exclusive` models (e.g. `fish-drama-3`) contend with other local workloads.
+- Full per-consumer migration guide: [docs/04-consumer-migration-guide.md](../../../docs/04-consumer-migration-guide.md).
