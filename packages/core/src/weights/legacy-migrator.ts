@@ -13,6 +13,7 @@ interface LegacyWeightSourceSpec {
 	sourceLabel: string
 	kind: 'hf_cache_dir' | 'flat_dir'
 	relPathFromUserHome: string
+	defaultRevision?: string
 }
 
 interface LegacyVoiceSourceSpec {
@@ -69,6 +70,7 @@ const LEGACY_WEIGHT_SOURCES: readonly LegacyWeightSourceSpec[] = [
 		sourceLabel: 'references/tts/fish-drama-3/model',
 		kind: 'flat_dir',
 		relPathFromUserHome: 'workspace/references/tts/fish-drama-3/model',
+		defaultRevision: 'fedc7cc92bab5a18',
 	},
 ]
 
@@ -93,6 +95,20 @@ const LEGACY_VOICE_SOURCES: readonly LegacyVoiceSourceSpec[] = [
 		gender: 'female',
 		wavRelPathFromUserHome: 'workspace/references/tts/shuangkuaisisi.wav',
 		txtRelPathFromUserHome: 'workspace/references/tts/fish-drama-3/references/shuangkuaisisi.txt',
+	},
+	{
+		voiceId: 'longlangmoyue',
+		displayName: 'Longlangmoyue',
+		gender: 'unknown',
+		wavRelPathFromUserHome: 'workspace/references/tts/longlangmoyue.wav',
+		txtRelPathFromUserHome: 'workspace/references/tts/fish-drama-3/references/longlangmoyue.txt',
+	},
+	{
+		voiceId: 'longyingdielin',
+		displayName: 'Longyingdielin',
+		gender: 'unknown',
+		wavRelPathFromUserHome: 'workspace/references/tts/longyingdielin.wav',
+		txtRelPathFromUserHome: 'workspace/references/tts/fish-drama-3/references/longyingdielin.txt',
 	},
 ]
 
@@ -135,7 +151,7 @@ export function runLegacyMigration(
 		const absSource = join(baseHome, spec.relPathFromUserHome)
 		const alreadyMigrated = db.getWeightAsset(spec.assetId) !== null
 		let snapshotDir: string | null = null
-		let revision = 'local'
+		let revision = spec.defaultRevision ?? 'local'
 
 		if (spec.kind === 'hf_cache_dir') {
 			const resolved = resolveHfSnapshot(absSource)

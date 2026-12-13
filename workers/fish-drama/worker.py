@@ -8,22 +8,33 @@ import struct
 import time
 import wave
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Iterable
 
 NATIVE_SAMPLE_RATE = 44100
 
 
-def encode_pcm16_wav(samples: Iterable[float], sample_rate: int = NATIVE_SAMPLE_RATE) -> bytes:
-    pcm = bytearray()
-    for s in samples:
-        clamped = max(-1.0, min(1.0, float(s)))
-        pcm.extend(struct.pack("<h", int(round(clamped * 32767.0))))
+def encode_pcm16_wav(samples: Any, sample_rate: int = NATIVE_SAMPLE_RATE) -> bytes:
+    pcm_bytes: bytes
+    try:
+        import numpy as np  # type: ignore[import-not-found]
+
+        arr = np.asarray(samples, dtype=np.float32).reshape(-1)
+        clipped = np.clip(arr, -1.0, 1.0)
+        pcm_bytes = np.rint(clipped * 32767.0).astype("<i2").tobytes()
+    except Exception:
+        pcm = bytearray()
+        for s in samples:
+            clamped = max(-1.0, min(1.0, float(s)))
+            pcm.extend(struct.pack("<h", int(round(clamped * 32767.0))))
+        pcm_bytes = bytes(pcm)
+
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wf:
         wf.setnchannels(1)
         wf.setsampwidth(2)
         wf.setframerate(sample_rate)
-        wf.writeframes(bytes(pcm))
+        wf.writeframes(pcm_bytes)
     return buf.getvalue()
 
 
@@ -44,28 +55,41 @@ def clear_mlx_cache() -> None:
 class FishDramaState:
     weight_dir: str
     model_id: str
-    model_obj: Any = None
+    loaded_models: dict[str, Any] = field(default_factory=dict)
+    loaded_keys: set[str] = field(default_factory=set)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
-    def ensure_loaded(self, loader_fn: Any = None) -> Any:
-        if self.model_obj is None:
+    def ensure_loaded(
+        self,
+        *,
+        weight_dir: str | None = None,
+        model_id: str | None = None,
+        loader_fn: Any = None,
+    ) -> Any:
+        target_dir = (weight_dir or self.weight_dir).strip()
+        target_id = (model_id or self.model_id).strip()
+        model = self.loaded_models.get(target_dir)
+        if model is None:
             if loader_fn is None:
                 from mlx_audio.tts.utils import load_model  # type: ignore[import-not-found]
 
                 loader_fn = load_model
-            self.model_obj = loader_fn(self.weight_dir)
-        return self.model_obj
+            model = loader_fn(Path(target_dir))
+            self.loaded_models[target_dir] = model
+            self.loaded_keys.add(target_id)
+        return model
 
     def unload(self) -> None:
-        self.model_obj = None
+        self.loaded_models.clear()
+        self.loaded_keys.clear()
         clear_mlx_cache()
 
     def health_payload(self) -> dict[str, Any]:
         return {
             "status": "ok",
             "driver": "fish-drama",
-            "loadedModels": [self.model_id] if self.model_obj is not None else [],
-            "vramMb": 44000.0 if self.model_obj is not None else 0.0,
+            "loadedModels": sorted(self.loaded_keys),
+            "vramMb": 44000.0 if self.loaded_models else 0.0,
         }
 
 
@@ -83,30 +107,53 @@ def build_generation_kwargs(payload: dict[str, Any]) -> dict[str, Any]:
     return kwargs
 
 
+def _to_flat_list(audio: Any) -> list[float]:
+    if hasattr(audio, "tolist"):
+        raw = audio.tolist()
+    else:
+        raw = list(audio)
+    if raw and isinstance(raw[0], list):
+        return [float(x) for sub in raw for x in sub]
+    return [float(x) for x in raw]
+
+
 def synthesize_speech(
     state: FishDramaState,
     payload: dict[str, Any],
     *,
     loader_fn: Any = None,
 ) -> tuple[bytes, float]:
-    model = state.ensure_loaded(loader_fn=loader_fn)
+    model = state.ensure_loaded(
+        weight_dir=payload.get("weight_dir"),
+        model_id=payload.get("model"),
+        loader_fn=loader_fn,
+    )
     kwargs = build_generation_kwargs(payload)
     started = time.perf_counter()
     chunks = list(model.generate(**kwargs))
     decode_ms = (time.perf_counter() - started) * 1000.0
 
-    samples: list[float] = []
     sample_rate = NATIVE_SAMPLE_RATE
+    audio_parts: list[Any] = []
     for item in chunks:
         sr = getattr(item, "sample_rate", None)
         if isinstance(sr, int) and sr > 0:
             sample_rate = sr
         audio = getattr(item, "audio", item)
-        if hasattr(audio, "tolist"):
-            audio = audio.tolist()
-        samples.extend(float(x) for x in audio)
+        audio_parts.append(audio)
 
-    return encode_pcm16_wav(samples, sample_rate=sample_rate), decode_ms
+    try:
+        import numpy as np  # type: ignore[import-not-found]
+
+        arrays = [np.asarray(part, dtype=np.float32).reshape(-1) for part in audio_parts]
+        merged: Any = np.concatenate(arrays) if arrays else np.zeros(0, dtype=np.float32)
+    except Exception:
+        merged_list: list[float] = []
+        for part in audio_parts:
+            merged_list.extend(_to_flat_list(part))
+        merged = merged_list
+
+    return encode_pcm16_wav(merged, sample_rate=sample_rate), decode_ms
 
 
 def build_arg_parser() -> argparse.ArgumentParser:

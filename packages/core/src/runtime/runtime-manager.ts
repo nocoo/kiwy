@@ -103,7 +103,7 @@ export class RuntimeManager {
 		this.getMemorySnapshot = options.getMemorySnapshot ?? readHostMemorySnapshot
 		this.spawnProcess = options.spawnProcess ?? defaultSpawnProcess
 		this.probeHealth = options.probeHealth ?? defaultProbeHealth
-		this.healthTimeoutMs = options.healthTimeoutMs ?? 30_000
+		this.healthTimeoutMs = options.healthTimeoutMs ?? 120_000
 		this.healthPollMs = options.healthPollMs ?? 200
 		this.now = options.now ?? (() => Date.now())
 	}

@@ -56,19 +56,19 @@ def clear_mlx_cache() -> None:
 class WorkerState:
     weight_dir: str
     model_id: str
-    loaded: bool = False
+    loaded_models: set[str] = field(default_factory=set)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     def health_payload(self) -> dict[str, Any]:
         return {
             "status": "ok",
             "driver": "mlx-whisper",
-            "loadedModels": [self.model_id] if self.loaded else [],
-            "vramMb": 1800.0 if self.loaded else 0.0,
+            "loadedModels": sorted(self.loaded_models),
+            "vramMb": 1800.0 if self.loaded_models else 0.0,
         }
 
     def unload(self) -> None:
-        self.loaded = False
+        self.loaded_models.clear()
         clear_mlx_cache()
 
 
@@ -76,6 +76,8 @@ def transcribe_file(
     state: WorkerState,
     audio_path: str,
     *,
+    model_id: str | None = None,
+    weight_dir: str | None = None,
     language: str | None = None,
     prompt: str | None = None,
     word_timestamps: bool = True,
@@ -87,9 +89,12 @@ def transcribe_file(
 
         fn = mlx_whisper.transcribe
 
+    target_weight = (weight_dir or state.weight_dir).strip()
+    target_model = (model_id or state.model_id).strip()
     kwargs: dict[str, Any] = {
-        "path_or_hf_repo": state.weight_dir,
+        "path_or_hf_repo": target_weight,
         "word_timestamps": word_timestamps,
+        "verbose": False,
     }
     norm_lang = normalize_whisper_language(language)
     if norm_lang:
@@ -100,7 +105,7 @@ def transcribe_file(
     started = time.perf_counter()
     raw = fn(audio_path, **kwargs)
     decode_ms = (time.perf_counter() - started) * 1000.0
-    state.loaded = True
+    state.loaded_models.add(target_model)
 
     words = extract_word_timings(raw) if word_timestamps else []
     segments = raw.get("segments", []) or []
@@ -143,6 +148,8 @@ def create_app(state: WorkerState) -> Any:
     @app.post("/v1/audio/transcriptions")
     async def transcriptions(
         file: UploadFile = File(...),
+        model: str | None = Form(default=None),
+        weight_dir: str | None = Form(default=None),
         language: str | None = Form(default=None),
         prompt: str | None = Form(default=None),
     ) -> JSONResponse:
@@ -158,6 +165,8 @@ def create_app(state: WorkerState) -> Any:
                     transcribe_file,
                     state,
                     tmp_path,
+                    model_id=model,
+                    weight_dir=weight_dir,
                     language=language,
                     prompt=prompt,
                     word_timestamps=True,

@@ -1,10 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto'
 import {
+	constants,
+	closeSync,
 	copyFileSync,
 	existsSync,
 	lstatSync,
 	mkdirSync,
+	openSync,
 	readFileSync,
+	readSync,
 	readdirSync,
 	realpathSync,
 	renameSync,
@@ -188,20 +192,35 @@ export function computeDeduplicatedSizeBytes(rootDir: string): number {
 }
 
 function hashFileQuick(filePath: string, fileSize: number): string {
-	// Hash full contents for <= 16 MiB files; for multi-GB safetensors, hash head+tail+size
-	// to keep integrity verification fast while detecting truncation or corruption.
+	// Hash full contents for <= 16 MiB files; for multi-GB safetensors, read only head+tail
+	// via positional readSync to keep integrity verification O(1) memory and fast.
 	if (fileSize <= 16 * 1024 * 1024) {
 		return createHash('sha256').update(readFileSync(filePath)).digest('hex')
 	}
-	const buf = readFileSync(filePath)
-	const head = buf.subarray(0, 64 * 1024)
-	const tail = buf.subarray(buf.byteLength - 64 * 1024)
+	const chunkLen = 64 * 1024
+	const head = Buffer.alloc(chunkLen)
+	const tail = Buffer.alloc(chunkLen)
+	const fd = openSync(filePath, 'r')
+	try {
+		readSync(fd, head, 0, chunkLen, 0)
+		readSync(fd, tail, 0, chunkLen, Math.max(0, fileSize - chunkLen))
+	} finally {
+		closeSync(fd)
+	}
 	return createHash('sha256')
 		.update(String(fileSize))
 		.update(':')
 		.update(head)
 		.update(tail)
 		.digest('hex')
+}
+
+function copyFileFast(srcPath: string, dstPath: string): void {
+	try {
+		copyFileSync(srcPath, dstPath, constants.COPYFILE_FICLONE)
+	} catch {
+		copyFileSync(srcPath, dstPath)
+	}
 }
 
 function copyTreeResolvingSymlinks(srcDir: string, dstDir: string): void {
@@ -220,12 +239,12 @@ function copyTreeResolvingSymlinks(srcDir: string, dstDir: string): void {
 			if (st.isDirectory()) {
 				copyTreeResolvingSymlinks(resolved, dstPath)
 			} else if (st.isFile()) {
-				copyFileSync(resolved, dstPath)
+				copyFileFast(resolved, dstPath)
 			}
 			continue
 		}
 		if (lst.isFile()) {
-			copyFileSync(srcPath, dstPath)
+			copyFileFast(srcPath, dstPath)
 		}
 	}
 }

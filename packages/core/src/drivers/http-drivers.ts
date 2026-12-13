@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { OpenAiWordTiming, SttCapabilities } from '@kiwy/shared'
 import { parseWavBuffer } from '../audio/wav.ts'
@@ -22,25 +23,26 @@ function buildStandardPythonLaunchSpec(
 	extraEnv: Record<string, string> = {},
 ): WorkerLaunchSpec {
 	const workerDir = join(ctx.repoRoot, 'workers', workerFolder)
+	const workerScript = join(workerDir, 'worker.py')
 	const venvDir = join(ctx.paths.runtimesDir, ctx.runtime.venvRelPath, '.venv')
+	const venvPython = join(venvDir, 'bin', 'python')
+	const workerArgs = [
+		workerScript,
+		'--host',
+		ctx.runtime.host,
+		'--port',
+		String(ctx.runtime.port),
+		'--weight-dir',
+		ctx.weightAbsDir,
+		'--model-id',
+		ctx.primaryModel.upstreamModelRef,
+		...extraArgs,
+	]
+	const command = existsSync(venvPython)
+		? [venvPython, ...workerArgs]
+		: ['uv', 'run', '--project', workerDir, 'python', ...workerArgs]
 	return {
-		command: [
-			'uv',
-			'run',
-			'--project',
-			workerDir,
-			'python',
-			join(workerDir, 'worker.py'),
-			'--host',
-			ctx.runtime.host,
-			'--port',
-			String(ctx.runtime.port),
-			'--weight-dir',
-			ctx.weightAbsDir,
-			'--model-id',
-			ctx.primaryModel.upstreamModelRef,
-			...extraArgs,
-		],
+		command,
 		cwd: workerDir,
 		env: {
 			UV_PROJECT_ENVIRONMENT: venvDir,
@@ -68,6 +70,7 @@ async function callWorkerStt(
 	copied.set(req.audioBytes)
 	form.append('file', new Blob([copied], { type: req.mimeType || 'audio/wav' }), req.filename)
 	form.append('model', ctx.model.upstreamModelRef)
+	form.append('weight_dir', ctx.weightAbsDir)
 	form.append('response_format', 'verbose_json')
 
 	const normalizedLang = normalizeSttLanguage(req.language, options.stripLanguageRegion)
@@ -125,6 +128,7 @@ async function callWorkerTts(
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({
 			model: ctx.model.upstreamModelRef,
+			weight_dir: ctx.weightAbsDir,
 			input: req.input,
 			voice: req.voice,
 			reference_audio_path: req.referenceAudioAbsPath,

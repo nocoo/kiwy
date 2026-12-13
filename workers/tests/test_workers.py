@@ -95,7 +95,7 @@ class StandardizedWorkersTest(unittest.TestCase):
         self.assertEqual(calls, [True, False])
         self.assertEqual(payload["text"], "short clip ok")
         state.unload()
-        self.assertIsNone(state.model_obj)
+        self.assertEqual(state.loaded_models, {})
 
     def test_fish_drama_worker_pin_and_native_44100_wav(self) -> None:
         pyproject = (WORKERS_ROOT / "fish-drama" / "pyproject.toml").read_text(encoding="utf-8")
