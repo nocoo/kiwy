@@ -1,3 +1,6 @@
+<p align="center">
+  <img src="../assets/brand/icon-rounded.png" alt="Kiwy" width="128" height="128" />
+</p>
 <h1 align="center">Kiwy</h1>
 <p align="center">Local-first self-hosted STT &amp; TTS model management platform and unified loopback gateway.</p>
 <p align="center"><a href="../README.md">简体中文</a></p>

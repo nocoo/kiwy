@@ -1,3 +1,6 @@
+<p align="center">
+  <img src="assets/brand/icon-rounded.png" alt="Kiwy" width="128" height="128" />
+</p>
 <h1 align="center">Kiwy</h1>
 <p align="center">面向本机的自托管 STT / TTS 语音模型管理平台与统一回环网关。</p>
 <p align="center"><a href="docs/README.en.md">English</a></p>

@@ -1,0 +1,29 @@
+{
+	"study": "https://github.com/nocoo/hexly.ai/tree/main/artwork/logo-family/kiwy/2026-12-13-04",
+	"localStudy": "artwork/logo-family/kiwy/2026-12-13-04",
+	"finishing": "01",
+	"model": "gpt-image-2.5-sunburst",
+	"nativeSize": 2048,
+	"adoptedSize": 1024,
+	"rawSha256": "46aa4c10833b52cd325e13b9a5945e6c5e4c3086a748a64e630cd4926b5d40e0",
+	"textureStudy": "artwork/brands/kiwy/texture-studies/2026-12-13-gpt-01",
+	"masters": [
+		{
+			"path": "logo.png",
+			"sha256": "b96c26417779ab73ab2543eca79220b037446021efda85dcae94739a8bb2f7df"
+		},
+		{
+			"path": "assets/brand/icon.png",
+			"sha256": "fbc73b6dbc955c1fc79222e765ddfe6738c6bda1dd05e5d6852f02e313f60f26"
+		},
+		{
+			"path": "assets/brand/icon-rounded.png",
+			"sha256": "25f9089863581cbddd1902518003c693d191fb19f1135f2bca0bd1b930f86e40"
+		}
+	],
+	"placement": {
+		"scale": 1,
+		"offsetAt2048": [0, 0],
+		"note": "Native 2048x2048 bird portrait extracted cleanly at finishing/01 and exported at 1024x1024 with New Zealand silver fern habitat texture."
+	}
+}
