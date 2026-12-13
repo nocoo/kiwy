@@ -5,8 +5,9 @@ Docs: [README](README.md) · [Architecture](docs/01-architecture.md) · [Protoco
 
 ## Commands & Pitfalls
 
-- Dev (M1+): `https://kiwy.dev.hexly.ai` (`:7070`) + daemon `:37070`; weights/state live in `~/.kiwy/`.
-- E2E (M2+): build `packages/web/dist` first; serve on `:17070` (`:27070` pre-push) with `KIWY_MOCK_WORKERS=1`.
+- Dev: `bun run dev` (`https://kiwy.dev.hexly.ai`, `:7070` + daemon `:37070`); hooks: `bun run hooks:install`.
+- CLI: `bun run kiwy -- <serve|status|models|weights|voices|smoke|migrate-legacy --dry-run>`.
+- E2E order: `bun run build` before `bun run test:e2e`; never build inside E2E (`:17070` / `:27070`, `KIWY_MOCK_WORKERS=1`).
 - Worker venvs: never `mv` `.venv/` across paths; rebuild via `uv sync` under `~/.kiwy/runtimes/`.
 
 ## Invariants
@@ -23,9 +24,9 @@ Docs: [README](README.md) · [Architecture](docs/01-architecture.md) · [Protoco
 
 ## Quality Exceptions
 
-Follows `system1-quality` ([Quality & Roadmap](docs/03-quality-ci-versioning-and-roadmap.md); local-only, no CD).
+Follows `system1-quality` ([quality-slots.yml](.github/workflows/quality-slots.yml); local-only, no CD).
 
-- `L1 Unit`: `90/85` on core + ViewModels (excludes `.tsx`, types, barrels, mock), plus mock Python worker tests.
+- `L1 Unit`: `90/85` per-file on core + ViewModels (excludes `.tsx`, types, barrels, mock), plus mock Python worker tests.
 - `L2 Runtime`: `N/A` (Bun local daemon); real MLX smoke and legacy migration are `manual`.
 
 ## Resources & Isolation

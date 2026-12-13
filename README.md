@@ -6,8 +6,6 @@
 
 Kiwy 是一个纯本机、免鉴权（仅绑定 `127.0.0.1`）的语音模型自托管控制面与 OpenAI 兼容网关，定位为「语音领域的 Magpie」。它统一接管本机多种异构本地推理后端（如 `mlx-whisper`、`mlx-audio` 驱动的 Qwen3-ASR / Cohere Transcribe 2、Fish Audio Drama 3 及后续轻量 TTS / 流式 STT 引擎），集中治理权重文件、磁盘占用、参考音色与调用审计，彻底替代分散在各项目中的胶水脚本。
 
-项目当前处于 **M0 文档与规范基线阶段**（架构、协议、权重生命周期、质量槽位与路线图已定稿，后续按 TDD 逐步交付实现）。
-
 ## 功能
 
 - **统一权重仓与路径隐匿**：将权重集中托管在 `~/.kiwy/weights/`，支持从 Hugging Face 或本机存量目录原子安装、核验、升级版本、切换量化、安全删除与孤儿 blob 垃圾回收；对外仅暴露逻辑模型 ID 与别名（如 `stt/default`、`tts/default`），绝不泄露宿主机文件路径。
@@ -16,12 +14,31 @@ Kiwy 是一个纯本机、免鉴权（仅绑定 `127.0.0.1`）的语音模型自
 - **参考音色资产库与长文本异步作业**：统一管理零样本语音克隆参考音频与已核验逐字稿（支持调用本机 STT 一键起草逐字稿并锁定 SHA-256），并为长播客合成提供分段断点续跑、后处理与本地 ASR 质检闭环。
 - **磁盘核算与用量审计工作台**：基于 `@nocoo/basalt` MVVM 构建仪表盘，精确核算去重后的权重/环境/音色/产物磁盘占用，完整记录每次调用的时长、耗时、RTFx 与冷模型活跃度。
 
+## 快速开始
+
+```bash
+bun install
+bun run hooks:install
+bun run dev
+```
+
+启动后访问本地工作台 `https://kiwy.dev.hexly.ai`（`127.0.0.1:7070`），OpenAI 兼容回环网关位于 `http://127.0.0.1:37070/v1`。
+
+常用 CLI 与校验命令：
+
+```bash
+bun run kiwy -- status
+bun run kiwy -- migrate-legacy --dry-run
+bun run check && bun run test:unit && bun run test:workers && bun run test:integration
+bun run build && bun run test:package && bun run test:e2e
+```
+
 ## 技术栈
 
 - **控制面与网关**：Bun + TypeScript + `bun:sqlite`（WAL）
 - **Web 工作台**：React 19 + Vite + Tailwind CSS v4 + `@nocoo/basalt`（严格 MVVM）+ Recharts
 - **本地推理 Worker**：标准化隔离 Python（`uv`、`mlx-whisper`、`mlx-audio`）与可扩展原生二进制 Driver
-- **本地 HTTPS 反代**：Caddy（规划 `https://kiwy.dev.hexly.ai` → `127.0.0.1:7070`，Daemon `127.0.0.1:37070`）
+- **本地 HTTPS 反代**：Caddy（`https://kiwy.dev.hexly.ai` → `127.0.0.1:7070`，Daemon `127.0.0.1:37070`）
 
 ## 文档
 
