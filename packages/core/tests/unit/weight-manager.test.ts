@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	symlinkSync,
+	truncateSync,
+	writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { KiwyDatabase } from '../../src/db/database.ts'
@@ -43,6 +51,64 @@ describe('WeightManager lifecycle, deduplicated disk accounting, and GC', () => 
 		const stats = computeDeduplicatedDirStats(snapDir)
 		expect(stats.fileCount).toBe(2)
 		expect(stats.sizeBytes).toBe(2048)
+
+		// Missing directory, nested directory, symlinked directory, and broken symlink
+		expect(computeDeduplicatedDirStats(join(tempDir, 'does-not-exist')).fileCount).toBe(0)
+		const nestedSrc = join(tempDir, 'nested-src')
+		mkdirSync(join(nestedSrc, 'sub'), { recursive: true })
+		writeFileSync(join(nestedSrc, 'sub', 'tok.json'), '{}')
+		const linkedDir = join(tempDir, 'linked-dir')
+		mkdirSync(linkedDir, { recursive: true })
+		writeFileSync(join(linkedDir, 'extra.bin'), '12345')
+		symlinkSync(linkedDir, join(nestedSrc, 'sub-link'))
+		const brokenDir = join(tempDir, 'broken-dir')
+		mkdirSync(brokenDir, { recursive: true })
+		symlinkSync(join(tempDir, 'missing-target'), join(brokenDir, 'broken-link'))
+		expect(computeDeduplicatedDirStats(brokenDir).fileCount).toBe(0)
+		const nestedStats = computeDeduplicatedDirStats(nestedSrc)
+		expect(nestedStats.fileCount).toBe(2)
+
+		// Sparse > 16 MiB file exercises head+tail quick hashing
+		const largeDir = join(tempDir, 'large-src')
+		mkdirSync(largeDir, { recursive: true })
+		const largeFile = join(largeDir, 'big.safetensors')
+		writeFileSync(largeFile, 'head')
+		truncateSync(largeFile, 17 * 1024 * 1024)
+		const largeAsset = manager.installFromLocalDirectory({
+			id: 'large-weight',
+			displayName: 'Large Weight',
+			sourceRepo: 'local/large',
+			sourceDir: largeDir,
+			revision: 'v1',
+			license: 'MIT',
+		})
+		expect(largeAsset.sizeBytes).toBe(17 * 1024 * 1024)
+
+		// Install nested symlinked tree in move mode, and verify computeDiskBreakdown follows symlinked dirs
+		const installedNested = manager.installFromLocalDirectory({
+			id: 'nested-weight',
+			displayName: 'Nested Weight',
+			sourceRepo: 'local/nested',
+			sourceDir: nestedSrc,
+			revision: 'v1',
+			license: 'MIT',
+			mode: 'move',
+		})
+		expect(installedNested.fileCount).toBe(2)
+		expect(existsSync(nestedSrc)).toBe(false)
+		symlinkSync(linkedDir, join(manager.resolveSnapshotDir(installedNested), 'extra-dir-link'))
+		expect(computeDiskBreakdown(paths).weightsBytes).toBeGreaterThan(0)
+		// Re-install same revision exercises existing target cleanup
+		writeFileSync(join(largeDir, 'big.safetensors'), 'small')
+		const reinstalled = manager.installFromLocalDirectory({
+			id: 'large-weight',
+			displayName: 'Large Weight',
+			sourceRepo: 'local/large',
+			sourceDir: largeDir,
+			revision: 'v1',
+			license: 'MIT',
+		})
+		expect(reinstalled.sizeBytes).toBe(5)
 	})
 
 	test('installs atomically, verifies integrity, detects corruption, and upgrades with rollback', async () => {
@@ -209,5 +275,82 @@ describe('WeightManager lifecycle, deduplicated disk accounting, and GC', () => 
 		const breakdownAfter = computeDiskBreakdown(paths)
 		expect(breakdownAfter.weightsBytes).toBe(0)
 		expect(breakdownAfter.reclaimableBytes).toBe(0)
+
+		// Guard errors on missing/invalid inputs
+		expect(() =>
+			manager.installFromLocalDirectory({
+				id: '../bad',
+				displayName: 'Bad',
+				sourceRepo: 'local/bad',
+				sourceDir: tempDir,
+				license: 'MIT',
+			}),
+		).toThrow('Invalid weight asset ID')
+		expect(() =>
+			manager.installFromLocalDirectory({
+				id: 'bad-rev',
+				displayName: 'Bad Rev',
+				sourceRepo: 'local/bad',
+				sourceDir: tempDir,
+				revision: '../bad',
+				license: 'MIT',
+			}),
+		).toThrow('Invalid revision ID')
+		expect(() =>
+			manager.installFromLocalDirectory({
+				id: 'missing-dir',
+				displayName: 'Missing',
+				sourceRepo: 'local/missing',
+				sourceDir: join(tempDir, 'nope'),
+				license: 'MIT',
+			}),
+		).toThrow('does not exist')
+		const emptyDir = join(tempDir, 'empty-dir')
+		mkdirSync(emptyDir, { recursive: true })
+		expect(() =>
+			manager.installFromLocalDirectory({
+				id: 'empty-dir',
+				displayName: 'Empty',
+				sourceRepo: 'local/empty',
+				sourceDir: emptyDir,
+				license: 'MIT',
+			}),
+		).toThrow('contains no files')
+		expect(() => manager.verifyWeight('missing-weight')).toThrow('Weight asset not found')
+		await expect(manager.checkUpdate('missing-weight')).rejects.toThrow('Weight asset not found')
+		expect(() => manager.getDeletePreview('missing-weight')).toThrow('Weight asset not found')
+		await expect(manager.deleteWeight('missing-weight')).rejects.toThrow('Weight asset not found')
+		await expect(
+			manager.upgradeWeight('missing-weight', { newRevision: 'v2', sourceDir: src }),
+		).rejects.toThrow('Weight asset not found')
+
+		const wRow = manager.installFromLocalDirectory({
+			id: 'missing-snap-weight',
+			displayName: 'Missing Snap',
+			sourceRepo: 'local/snap',
+			sourceDir: src,
+			revision: 'v1',
+			license: 'MIT',
+		})
+		await expect(
+			manager.upgradeWeight('missing-snap-weight', { newRevision: '../bad', sourceDir: src }),
+		).rejects.toThrow('Invalid revision ID')
+		await expect(
+			manager.upgradeWeight('missing-snap-weight', { newRevision: 'v1', sourceDir: src }),
+		).rejects.toThrow('already on revision')
+		await expect(
+			manager.upgradeWeight('missing-snap-weight', {
+				newRevision: 'v2',
+				sourceDir: join(tempDir, 'no-such-src'),
+			}),
+		).rejects.toThrow('does not exist')
+		await expect(
+			manager.upgradeWeight('missing-snap-weight', { newRevision: 'v2', sourceDir: emptyDir }),
+		).rejects.toThrow('contains no files')
+
+		rmSync(manager.resolveSnapshotDir(wRow), { recursive: true, force: true })
+		const missingSnapVerify = manager.verifyWeight('missing-snap-weight')
+		expect(missingSnapVerify.ok).toBe(false)
+		expect(missingSnapVerify.reason).toContain('missing on disk')
 	})
 })

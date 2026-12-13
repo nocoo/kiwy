@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createSyntheticWav } from '../../src/audio/wav.ts'
 import { runCli } from '../../src/cli/runner.ts'
-import { KiwyApp, startKiwyServer } from '../../src/server/server.ts'
+import { KiwyApp, defaultTranscodeAudio, startKiwyServer } from '../../src/server/server.ts'
 import { getKiwyVersion } from '../../src/version.ts'
 
 describe('CLI runner and KiwyApp HTTP handlers (unit)', () => {
@@ -135,12 +135,26 @@ describe('CLI runner and KiwyApp HTTP handlers (unit)', () => {
 		})
 
 		try {
-			// Static SPA serving
+			// Static SPA serving & asset MIME types
 			const htmlRes = await app.handleRequest(new Request('http://127.0.0.1/models'))
 			expect(htmlRes.status).toBe(200)
 			expect(await htmlRes.text()).toContain('Kiwy UI')
 			const jsRes = await app.handleRequest(new Request('http://127.0.0.1/app.js'))
 			expect(jsRes.headers.get('Content-Type')).toContain('javascript')
+			for (const [asset, mime] of [
+				['style.css', 'text/css'],
+				['logo.svg', 'image/svg+xml'],
+				['logo.png', 'image/png'],
+				['favicon.ico', 'image/x-icon'],
+				['meta.json', 'application/json'],
+				['font.woff2', 'font/woff2'],
+				['raw.bin', 'application/octet-stream'],
+			] as const) {
+				writeFileSync(join(staticDir, asset), 'x')
+				const res = await app.handleRequest(new Request(`http://127.0.0.1/${asset}`))
+				expect(res.status).toBe(200)
+				expect(res.headers.get('Content-Type')).toContain(mime)
+			}
 
 			// Health & resources
 			const liveRes = await app.handleRequest(new Request('http://127.0.0.1/api/live'))
@@ -417,7 +431,7 @@ describe('CLI runner and KiwyApp HTTP handlers (unit)', () => {
 				).status,
 			).toBe(200)
 
-			// Exercise real Bun.serve loopback server start + stop and default ffmpeg PCM transcode
+			// Exercise real Bun.serve loopback server start + stop and default PCM transcode (ffmpeg or pure-TS fallback)
 			const liveSrv = startKiwyServer({
 				homeDir: join(tempDir, 'srv-home'),
 				port: 0,
@@ -438,9 +452,27 @@ describe('CLI runner and KiwyApp HTTP handlers (unit)', () => {
 					}),
 				})
 				expect(pcmRes.status).toBe(200)
+				expect(pcmRes.headers.get('Content-Type')).toBe('audio/pcm')
+				expect(pcmRes.headers.get('X-Audio-Sample-Rate')).toBe('16000')
+				const pcmBytes = new Uint8Array(await pcmRes.arrayBuffer())
+				expect(pcmBytes.byteLength).toBeGreaterThan(0)
+				expect(pcmBytes.byteLength % 2).toBe(0)
 			} finally {
 				await liveSrv.stop()
 			}
+
+			// Exercise defaultTranscodeAudio ENOENT fallback for pcm/wav and mp3 error guard
+			const enoentExec = (() => {
+				const err = Object.assign(new Error('Executable not found in $PATH: "ffmpeg"'), {
+					code: 'ENOENT',
+				})
+				throw err
+			}) as unknown as Parameters<typeof defaultTranscodeAudio>[3]
+			expect(defaultTranscodeAudio(wav, 'pcm', 16000, enoentExec).byteLength).toBeGreaterThan(0)
+			expect(defaultTranscodeAudio(wav, 'wav', 24000, enoentExec).byteLength).toBeGreaterThan(44)
+			expect(() => defaultTranscodeAudio(wav, 'mp3', 16000, enoentExec)).toThrow(
+				'requires ffmpeg in PATH',
+			)
 
 			const regModel = await app.handleRequest(
 				new Request('http://127.0.0.1/api/models', {
@@ -478,6 +510,195 @@ describe('CLI runner and KiwyApp HTTP handlers (unit)', () => {
 			).toBe(200)
 			expect(
 				(await app.handleRequest(new Request('http://127.0.0.1/api/does-not-exist'))).status,
+			).toBe(404)
+			expect(
+				(await app.handleRequest(new Request('http://127.0.0.1/v1/models/missing'))).status,
+			).toBe(404)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/audio/speech', {
+							method: 'POST',
+							body: JSON.stringify({ model: 'tts/default', input: '   ' }),
+						}),
+					)
+				).status,
+			).toBe(400)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/audio/speech', {
+							method: 'POST',
+							body: JSON.stringify({ model: 'missing-tts', input: 'hello' }),
+						}),
+					)
+				).status,
+			).toBe(404)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/audio/speech', {
+							method: 'POST',
+							body: JSON.stringify({
+								model: 'tts/default',
+								input: 'hello',
+								voice: 'missing-voice',
+							}),
+						}),
+					)
+				).status,
+			).toBe(404)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/audio/speech', {
+							method: 'POST',
+							body: JSON.stringify({
+								model: 'tts/default',
+								input: 'word '.repeat(200),
+							}),
+						}),
+					)
+				).status,
+			).toBe(400)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/audio/speech', {
+							method: 'POST',
+							body: JSON.stringify({
+								model: 'tts/default',
+								input: 'hello',
+								response_format: 'ogg',
+							}),
+						}),
+					)
+				).status,
+			).toBe(400)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/api/jobs/missing-job', { method: 'GET' }),
+					)
+				).status,
+			).toBe(404)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/api/aliases/stt/missing', { method: 'DELETE' }),
+					)
+				).status,
+			).toBe(404)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/api/models/missing-model', { method: 'DELETE' }),
+					)
+				).status,
+			).toBe(404)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/api/voices/missing-voice', { method: 'DELETE' }),
+					)
+				).status,
+			).toBe(404)
+			const badSttForm = new FormData()
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/audio/transcriptions', {
+							method: 'POST',
+							body: badSttForm,
+						}),
+					)
+				).status,
+			).toBe(400)
+			const missingSttForm = new FormData()
+			missingSttForm.append('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'a.wav')
+			missingSttForm.append('model', 'missing-stt')
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/audio/transcriptions', {
+							method: 'POST',
+							body: missingSttForm,
+						}),
+					)
+				).status,
+			).toBe(404)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/api/models/missing-model', {
+							method: 'PATCH',
+							body: JSON.stringify({ displayName: 'x' }),
+						}),
+					)
+				).status,
+			).toBe(404)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/api/runtimes/mock-tts-rt/smoke', { method: 'POST' }),
+					)
+				).status,
+			).toBe(200)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/api/runtimes/missing-rt/smoke', { method: 'POST' }),
+					)
+				).status,
+			).toBe(404)
+			expect(
+				(await app.handleRequest(new Request('http://127.0.0.1/api/voices/missing-voice/audio')))
+					.status,
+			).toBe(404)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/api/voices/missing-voice/transcribe', {
+							method: 'POST',
+							body: JSON.stringify({ model: 'stt/default' }),
+						}),
+					)
+				).status,
+			).toBe(404)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/api/jobs/missing-job/artifacts/master.wav'),
+					)
+				).status,
+			).toBe(404)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/api/jobs/missing-job/cancel', { method: 'POST' }),
+					)
+				).status,
+			).toBe(404)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/api/jobs/missing-job/resume', { method: 'POST' }),
+					)
+				).status,
+			).toBe(404)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/api/weights/missing-weight/verify', { method: 'POST' }),
+					)
+				).status,
+			).toBe(404)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/api/weights/missing-weight/delete-preview'),
+					)
+				).status,
 			).toBe(404)
 		} finally {
 			await app.close()
