@@ -220,15 +220,46 @@ describe('Web MVVM zero-DOM ViewModels', () => {
 			).map((m) => m.id),
 		).toEqual(['fish-drama-3'])
 
-		expect(summarizeCapabilities(sampleStt)).toEqual(['Batch Only', 'Word Timestamps', 'Hotwords'])
-		expect(summarizeCapabilities(sampleTts)).toContain('44.1 kHz Native')
+		expect(summarizeCapabilities(sampleStt)).toEqual([
+			{ label: 'Batch Only', tone: 'neutral' },
+			{ label: 'Word Timestamps', tone: 'success' },
+			{ label: 'Hotwords', tone: 'success' },
+		])
+		expect(
+			summarizeCapabilities({
+				...sampleStt,
+				capabilities: {
+					task: 'stt',
+					batch: true,
+					streaming: true,
+					partials: true,
+					wordTimestamps: true,
+					diarization: false,
+					hotwords: { supported: false },
+					autoLanguage: true,
+					languages: ['auto'],
+				},
+			}),
+		).toEqual([
+			{ label: 'Streaming', tone: 'success' },
+			{ label: 'Word Timestamps', tone: 'success' },
+			{ label: 'No Hotwords', tone: 'danger' },
+		])
+		expect(summarizeCapabilities(sampleTts)).toContainEqual({
+			label: '44.1 kHz Native',
+			tone: 'neutral',
+		})
+		expect(summarizeCapabilities(sampleTts)).toContainEqual({
+			label: 'Sync ≤ 160 Tok',
+			tone: 'warning',
+		})
 		expect(runtimeStatusTone('ready')).toBe('success')
-		expect(runtimeStatusTone('busy')).toBe('info')
+		expect(runtimeStatusTone('busy')).toBe('warning')
 		expect(runtimeStatusTone('starting')).toBe('warning')
 		expect(runtimeStatusTone('error')).toBe('danger')
 		expect(runtimeStatusTone('stopped')).toBe('neutral')
 		expect(weightStatusTone('installed')).toBe('success')
-		expect(weightStatusTone('upgrading')).toBe('info')
+		expect(weightStatusTone('upgrading')).toBe('warning')
 		expect(weightStatusTone('corrupted')).toBe('danger')
 	})
 
@@ -315,7 +346,7 @@ describe('Web MVVM zero-DOM ViewModels', () => {
 		expect(computeJobProgressPercent({ ...baseJob, status: 'completed' })).toBe(100)
 		expect(computeJobProgressPercent({ ...baseJob, totalSegments: 0 })).toBe(0)
 		expect(jobStatusTone('completed')).toBe('success')
-		expect(jobStatusTone('running')).toBe('info')
+		expect(jobStatusTone('running')).toBe('warning')
 		expect(jobStatusTone('queued')).toBe('warning')
 		expect(jobStatusTone('failed')).toBe('danger')
 		expect(jobStatusTone('cancelled')).toBe('neutral')

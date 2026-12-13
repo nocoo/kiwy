@@ -206,7 +206,7 @@ export function ModelsView({
 										model.runtimeStatus === 'ready' || model.runtimeStatus === 'busy'
 									return (
 										<TableRow key={model.id}>
-											<TableCell className="align-top">
+											<TableCell className="align-middle">
 												<div className="flex min-w-0 flex-col gap-1.5">
 													<div className="flex flex-wrap items-center gap-1.5">
 														<span className="font-medium">{model.displayName}</span>
@@ -227,14 +227,14 @@ export function ModelsView({
 													</div>
 													<div className="flex flex-wrap gap-1">
 														{summarizeCapabilities(model).map((cap) => (
-															<Badge key={cap} tone="neutral" className="whitespace-nowrap">
-																{cap}
+															<Badge key={cap.label} tone={cap.tone} className="whitespace-nowrap">
+																{cap.label}
 															</Badge>
 														))}
 													</div>
 												</div>
 											</TableCell>
-											<TableCell className="align-top">
+											<TableCell className="align-middle">
 												<div className="flex flex-col gap-0.5 whitespace-nowrap text-basalt-xs">
 													<span className="font-mono text-basalt-sm font-medium tabular-nums">
 														{formatBytes(model.sizeBytes)}
@@ -251,7 +251,7 @@ export function ModelsView({
 													)}
 												</div>
 											</TableCell>
-											<TableCell className="align-top">
+											<TableCell className="align-middle">
 												<div className="flex flex-col items-start gap-1 whitespace-nowrap">
 													<RuntimeStatusBadge status={model.runtimeStatus} />
 													<span className="font-mono text-basalt-xs text-basalt-muted-foreground">
@@ -263,8 +263,8 @@ export function ModelsView({
 													</span>
 												</div>
 											</TableCell>
-											<TableCell textAlign="end" className="align-top">
-												<div className="flex justify-end gap-0.5">
+											<TableCell textAlign="end" className="align-middle">
+												<div className="flex items-center justify-end gap-0.5">
 													<IconAction
 														label={isRunning ? `Stop ${model.id}` : `Start ${model.id}`}
 														loading={

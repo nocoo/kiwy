@@ -56,6 +56,7 @@ import {
 	formatJobStatusLabel,
 	formatRequestOutcome,
 	formatWarningLabel,
+	requestOutcomeTone,
 } from '../viewmodels/badge-format.state.ts'
 
 export function ActivityView({
@@ -357,7 +358,7 @@ export function ActivityView({
 						<TableBody>
 							{visibleEvents.map((ev) => (
 								<TableRow key={ev.id}>
-									<TableCell className="whitespace-nowrap">
+									<TableCell className="align-middle whitespace-nowrap">
 										<div className="flex flex-col">
 											<span className="font-mono text-basalt-xs font-medium">{ev.modelId}</span>
 											{ev.aliasUsed && (
@@ -367,28 +368,28 @@ export function ActivityView({
 											)}
 										</div>
 									</TableCell>
-									<TableCell className="whitespace-nowrap font-mono text-basalt-xs">
+									<TableCell className="align-middle whitespace-nowrap font-mono text-basalt-xs">
 										{ev.caller}
 									</TableCell>
-									<TableCell>
-										<Badge tone={ev.status === 'ok' ? 'success' : 'danger'}>
+									<TableCell className="align-middle">
+										<Badge tone={requestOutcomeTone(ev.status)}>
 											{formatRequestOutcome(ev.status, ev.httpStatus)}
 										</Badge>
 									</TableCell>
 									<TableCell
 										textAlign="end"
-										className="whitespace-nowrap font-mono text-basalt-xs tabular-nums"
+										className="align-middle whitespace-nowrap font-mono text-basalt-xs tabular-nums"
 									>
 										{formatDurationMs(ev.audioDurationMs)}
 									</TableCell>
 									<TableCell
 										textAlign="end"
-										className="whitespace-nowrap font-mono text-basalt-xs tabular-nums"
+										className="align-middle whitespace-nowrap font-mono text-basalt-xs tabular-nums"
 									>
 										{ev.decodeMs ? `${ev.decodeMs.toFixed(1)} ms` : '—'} · {formatRtfx(ev.rtfx)}
 									</TableCell>
-									<TableCell>
-										<div className="flex flex-wrap gap-1">
+									<TableCell className="align-middle">
+										<div className="flex flex-wrap items-center gap-1">
 											{ev.warnings.map((w) => (
 												<Badge key={w} tone="warning">
 													{formatWarningLabel(w)}

@@ -12,6 +12,8 @@ import {
 	formatWarningLabel,
 	formatWeightStatusLabel,
 	memoryTone,
+	requestOutcomeTone,
+	swapUsageTone,
 } from '../../src/viewmodels/badge-format.state.ts'
 
 describe('badge-format ViewModel', () => {
@@ -41,9 +43,15 @@ describe('badge-format ViewModel', () => {
 		expect(formatCallCount(1200)).toBe('1,200 calls')
 	})
 
-	test('maps memory pressure to progress tone', () => {
+	test('maps memory pressure, request outcome, and swap to traffic-light tones', () => {
 		expect(memoryTone(40)).toBe('default')
 		expect(memoryTone(80)).toBe('warning')
 		expect(memoryTone(95)).toBe('danger')
+		expect(requestOutcomeTone('ok')).toBe('success')
+		expect(requestOutcomeTone('cancelled')).toBe('warning')
+		expect(requestOutcomeTone('error')).toBe('danger')
+		expect(swapUsageTone(0)).toBe('success')
+		expect(swapUsageTone(4 * 1024 ** 3)).toBe('warning')
+		expect(swapUsageTone(40 * 1024 ** 3)).toBe('danger')
 	})
 })

@@ -33,12 +33,11 @@ export function jobStatusTone(status: JobStatus): SemanticTone {
 	switch (status) {
 		case 'completed':
 			return 'success'
-		case 'running':
+		case 'queued':
 		case 'planning':
+		case 'running':
 		case 'postprocessing':
 		case 'verifying':
-			return 'info'
-		case 'queued':
 			return 'warning'
 		case 'failed':
 			return 'danger'

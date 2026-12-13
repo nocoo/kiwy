@@ -180,9 +180,7 @@ export function OverviewView({
 							<div className="flex items-center justify-between gap-2">
 								<dt className="text-basalt-muted-foreground">Host Swap Used</dt>
 								<dd>
-									<Badge tone={vm.swapWarning ? 'warning' : 'success'}>
-										{vm.swapUsedFormatted}
-									</Badge>
+									<Badge tone={vm.swapTone}>{vm.swapUsedFormatted}</Badge>
 								</dd>
 							</div>
 						</dl>

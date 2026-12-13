@@ -108,6 +108,18 @@ export function formatRequestOutcome(
 	return `${httpStatus} ${label}`
 }
 
+export function requestOutcomeTone(status: 'ok' | 'error' | 'cancelled'): BadgeToneValue {
+	if (status === 'ok') return 'success'
+	if (status === 'cancelled') return 'warning'
+	return 'danger'
+}
+
+export function swapUsageTone(swapUsedBytes: number): BadgeToneValue {
+	if (swapUsedBytes >= 32 * 1024 ** 3) return 'danger'
+	if (swapUsedBytes >= 1024 ** 3) return 'warning'
+	return 'success'
+}
+
 export function formatShortRevision(revision: string): string {
 	return revision.length > 8 ? revision.slice(0, 8) : revision
 }

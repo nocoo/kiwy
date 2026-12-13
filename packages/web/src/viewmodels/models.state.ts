@@ -37,18 +37,35 @@ export function filterAndSortModels(
 	})
 }
 
-export function summarizeCapabilities(model: PublicModel): string[] {
+export interface CapabilityBadge {
+	label: string
+	tone: SemanticTone
+}
+
+export function summarizeCapabilities(model: PublicModel): CapabilityBadge[] {
 	const caps = model.capabilities
 	if (caps.task === 'stt') {
-		const tags: string[] = [caps.streaming ? 'Streaming' : 'Batch Only']
-		if (caps.wordTimestamps) tags.push('Word Timestamps')
-		tags.push(caps.hotwords.supported ? 'Hotwords' : 'No Hotwords')
+		const tags: CapabilityBadge[] = [
+			caps.streaming
+				? { label: 'Streaming', tone: 'success' }
+				: { label: 'Batch Only', tone: 'neutral' },
+		]
+		if (caps.wordTimestamps) tags.push({ label: 'Word Timestamps', tone: 'success' })
+		tags.push(
+			caps.hotwords.supported
+				? { label: 'Hotwords', tone: 'success' }
+				: { label: 'No Hotwords', tone: 'danger' },
+		)
 		return tags
 	}
-	const tags: string[] = [`${(caps.nativeSampleRate / 1000).toFixed(1)} kHz Native`]
-	if (caps.voiceCloning) tags.push('Voice Cloning')
-	if (caps.asyncJob) tags.push('Async Longform')
-	if (caps.maxSyncTokens) tags.push(`Sync ≤ ${caps.maxSyncTokens} Tok`)
+	const tags: CapabilityBadge[] = [
+		{ label: `${(caps.nativeSampleRate / 1000).toFixed(1)} kHz Native`, tone: 'neutral' },
+	]
+	if (caps.voiceCloning) tags.push({ label: 'Voice Cloning', tone: 'success' })
+	if (caps.asyncJob) tags.push({ label: 'Async Longform', tone: 'success' })
+	if (caps.maxSyncTokens) {
+		tags.push({ label: `Sync ≤ ${caps.maxSyncTokens} Tok`, tone: 'warning' })
+	}
 	return tags
 }
 
@@ -57,7 +74,6 @@ export function runtimeStatusTone(status: RuntimeStatus): SemanticTone {
 		case 'ready':
 			return 'success'
 		case 'busy':
-			return 'info'
 		case 'starting':
 		case 'unloading':
 			return 'warning'
@@ -74,7 +90,7 @@ export function weightStatusTone(status: WeightStatus): SemanticTone {
 			return 'success'
 		case 'downloading':
 		case 'upgrading':
-			return 'info'
+			return 'warning'
 		case 'corrupted':
 		case 'deleting':
 			return 'danger'

@@ -7,7 +7,7 @@ import {
 	formatDurationMs,
 	isColdModel,
 } from '@kiwy/shared'
-import { memoryTone } from './badge-format.state.ts'
+import { type BadgeToneValue, memoryTone, swapUsageTone } from './badge-format.state.ts'
 
 export interface DiskChartSlice {
 	key: 'weights' | 'runtimes' | 'voices' | 'jobs' | 'reclaimable'
@@ -35,6 +35,7 @@ export interface OverviewViewModel {
 	swapUsedFormatted: string
 	workersVramFormatted: string
 	swapWarning: boolean
+	swapTone: BadgeToneValue
 	diskSlices: DiskChartSlice[]
 	coldModels: PublicModel[]
 	coldReclaimableFormatted: string
@@ -130,6 +131,7 @@ export function buildOverviewViewModel(
 		swapUsedFormatted: formatBytes(swapUsedBytes),
 		workersVramFormatted: formatBytes(resources?.workersVramBytes ?? 0),
 		swapWarning: swapUsedBytes > 512 * 1024 * 1024,
+		swapTone: swapUsageTone(swapUsedBytes),
 		diskSlices,
 		coldModels,
 		coldReclaimableFormatted: formatBytes(coldBytes),
