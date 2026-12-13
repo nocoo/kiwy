@@ -1,0 +1,317 @@
+import { describe, expect, test } from 'bun:test'
+import { createSyntheticWav } from '../../src/audio/wav.ts'
+import type { ModelRow, RuntimeRow } from '../../src/db/database.ts'
+import {
+	FishDramaDriver,
+	MlxAudioSttDriver,
+	MlxAudioTtsDriver,
+	MlxWhisperDriver,
+} from '../../src/drivers/http-drivers.ts'
+import { DriverRegistry } from '../../src/drivers/registry.ts'
+import {
+	estimateTokenCount,
+	evaluateSttWarnings,
+	formatSrt,
+	formatVtt,
+	normalizeSttLanguage,
+} from '../../src/drivers/types.ts'
+import { resolveKiwyHome } from '../../src/home.ts'
+import {
+	parseSysctlSwapUsedBytes,
+	parseVmStatOutput,
+	readHostMemorySnapshot,
+} from '../../src/runtime/system-memory.ts'
+import { findRepoRoot, getKiwyVersion } from '../../src/version.ts'
+
+const sampleRuntime: RuntimeRow = {
+	id: 'mlx-audio-cohere',
+	displayName: 'Cohere',
+	driver: 'mlx-audio-stt',
+	kind: 'stt',
+	venvRelPath: 'mlx-audio-cohere',
+	host: '127.0.0.1',
+	port: 18182,
+	residency: 'ondemand',
+	idleUnloadSec: 600,
+	estResidentMb: 4600,
+	estPeakMb: 5600,
+	config: { sttFamily: 'cohere-transcribe' },
+	enabled: true,
+	createdAt: '2026-01-01T00:00:00Z',
+	updatedAt: '2026-01-01T00:00:00Z',
+}
+
+const sampleSttModel: ModelRow = {
+	id: 'cohere-transcribe-2.0',
+	displayName: 'Cohere 2',
+	task: 'stt',
+	family: 'Cohere Transcribe',
+	vendor: 'cohere',
+	runtimeId: 'mlx-audio-cohere',
+	weightAssetId: 'w1',
+	upstreamModelRef: 'cohere-transcribe-2.0',
+	capabilities: {
+		task: 'stt',
+		batch: true,
+		streaming: false,
+		partials: false,
+		wordTimestamps: true,
+		diarization: false,
+		hotwords: { supported: false },
+		autoLanguage: true,
+		languages: ['auto', 'zh', 'en'],
+	},
+	defaults: {},
+	enabled: true,
+	createdAt: '2026-01-01T00:00:00Z',
+	updatedAt: '2026-01-01T00:00:00Z',
+}
+
+describe('Drivers, capability helpers, and host memory parsers', () => {
+	test('normalizes STT languages, warnings, tokens, and subtitle formats', () => {
+		expect(normalizeSttLanguage(undefined)).toBeUndefined()
+		expect(normalizeSttLanguage('auto')).toBeUndefined()
+		expect(normalizeSttLanguage('zh-en')).toBeUndefined()
+		expect(normalizeSttLanguage('zh-CN', true)).toBe('zh')
+		expect(normalizeSttLanguage('en-US', false)).toBe('en-us')
+
+		const warnings = evaluateSttWarnings(
+			{
+				task: 'stt',
+				batch: true,
+				streaming: false,
+				partials: false,
+				wordTimestamps: false,
+				diarization: false,
+				hotwords: { supported: false },
+				autoLanguage: true,
+				languages: ['zh'],
+			},
+			{ prompt: 'kiwy', wordTimestamps: true },
+		)
+		expect(warnings).toEqual(['prompt_ignored', 'word_timestamps_unsupported'])
+
+		expect(estimateTokenCount('')).toBe(0)
+		expect(estimateTokenCount('你好世界 hello world')).toBeGreaterThan(5)
+
+		const srt = formatSrt({
+			text: 'Hello Kiwy',
+			language: 'en',
+			durationSec: 1.5,
+			words: [
+				{ word: 'Hello', start: 0.1, end: 0.5 },
+				{ word: 'Kiwy', start: 0.6, end: 1.2 },
+			],
+			decodeMs: 20,
+			warnings: [],
+		})
+		expect(srt).toContain('00:00:00,100 --> 00:00:01,200')
+
+		const vtt = formatVtt({
+			text: 'Hello Kiwy',
+			language: 'en',
+			durationSec: 1.5,
+			words: [],
+			decodeMs: 20,
+			warnings: [],
+		})
+		expect(vtt).toContain('WEBVTT')
+		expect(vtt).toContain('00:00:00.000 --> 00:00:01.500')
+	})
+
+	test('builds isolated uv launch specs and executes HTTP driver calls', async () => {
+		const paths = resolveKiwyHome('/tmp/kiwy-spec-test')
+		const repoRoot = findRepoRoot()
+		expect(getKiwyVersion()).toMatch(/^\d+\.\d+\.\d+/)
+
+		const whisper = new MlxWhisperDriver(async (url, init) => {
+			if (String(url).endsWith('/internal/unload')) {
+				return new Response(null, { status: 204 })
+			}
+			expect(init?.method).toBe('POST')
+			return new Response(
+				JSON.stringify({ text: 'hello', language: 'en', duration: 0.5, words: [] }),
+				{ status: 200, headers: { 'X-Decode-Ms': '12.5' } },
+			)
+		})
+		const wSpec = whisper.buildLaunchSpec({
+			paths,
+			repoRoot,
+			runtime: {
+				...sampleRuntime,
+				id: 'mlx-whisper',
+				driver: 'mlx-whisper',
+				venvRelPath: 'mlx-whisper',
+			},
+			primaryModel: sampleSttModel,
+			weightAbsDir: '/tmp/kiwy-spec-test/weights/snapshots/w1/v1',
+		})
+		expect(wSpec.command).toContain('uv')
+		expect(wSpec.env.HF_HUB_OFFLINE).toBe('1')
+		expect(wSpec.env.UV_PROJECT_ENVIRONMENT).toContain('runtimes/mlx-whisper/.venv')
+
+		const wav = createSyntheticWav({ durationMs: 200, sampleRate: 16000 })
+		const sttRes = await whisper.transcribe(
+			{
+				audioBytes: wav,
+				filename: 'a.wav',
+				mimeType: 'audio/wav',
+				language: 'zh-CN',
+				prompt: 'ignore me',
+				wordTimestamps: true,
+			},
+			{
+				runtime: sampleRuntime,
+				model: sampleSttModel,
+				weightAbsDir: '/tmp/w',
+				baseUrl: 'http://127.0.0.1:18180',
+			},
+		)
+		expect(sttRes.decodeMs).toBe(12.5)
+		expect(sttRes.warnings).toEqual(['prompt_ignored'])
+		await whisper.unload({
+			runtime: sampleRuntime,
+			model: sampleSttModel,
+			weightAbsDir: '/tmp/w',
+			baseUrl: 'http://127.0.0.1:18180',
+		})
+
+		const mlxAudioStt = new MlxAudioSttDriver(async () => new Response('boom', { status: 500 }))
+		const cohereSpec = mlxAudioStt.buildLaunchSpec({
+			paths,
+			repoRoot,
+			runtime: sampleRuntime,
+			primaryModel: sampleSttModel,
+			weightAbsDir: '/tmp/w',
+		})
+		expect(cohereSpec.command).toContain('--family')
+		expect(cohereSpec.command).toContain('cohere-transcribe')
+		await expect(
+			mlxAudioStt.transcribe(
+				{
+					audioBytes: wav,
+					filename: 'a.wav',
+					mimeType: 'audio/wav',
+					wordTimestamps: false,
+				},
+				{
+					runtime: sampleRuntime,
+					model: sampleSttModel,
+					weightAbsDir: '/tmp/w',
+					baseUrl: 'http://127.0.0.1:18182',
+				},
+			),
+		).rejects.toThrow('Worker STT failed (500)')
+		await mlxAudioStt.unload({
+			runtime: sampleRuntime,
+			model: sampleSttModel,
+			weightAbsDir: '/tmp/w',
+			baseUrl: 'http://127.0.0.1:18182',
+		})
+
+		const ttsWav = createSyntheticWav({ durationMs: 300, sampleRate: 44100 })
+		const fish = new FishDramaDriver(async (url) => {
+			if (String(url).endsWith('/internal/unload')) return new Response(null, { status: 204 })
+			return new Response(new Uint8Array(ttsWav), {
+				status: 200,
+				headers: { 'X-Decode-Ms': '42.0' },
+			})
+		})
+		const fishSpec = fish.buildLaunchSpec({
+			paths,
+			repoRoot,
+			runtime: { ...sampleRuntime, id: 'fish-drama', driver: 'fish-drama' },
+			primaryModel: sampleSttModel,
+			weightAbsDir: '/tmp/fish',
+		})
+		expect(fishSpec.env.HF_HUB_OFFLINE).toBe('1')
+		const ttsRes = await fish.synthesize(
+			{ input: 'hello', speed: 1.0 },
+			{
+				runtime: sampleRuntime,
+				model: sampleSttModel,
+				weightAbsDir: '/tmp/fish',
+				baseUrl: 'http://127.0.0.1:18183',
+			},
+		)
+		expect(ttsRes.sampleRate).toBe(44100)
+		expect(ttsRes.decodeMs).toBe(42)
+		await fish.unload({
+			runtime: sampleRuntime,
+			model: sampleSttModel,
+			weightAbsDir: '/tmp/fish',
+			baseUrl: 'http://127.0.0.1:18183',
+		})
+
+		const mlxTts = new MlxAudioTtsDriver(async () => new Response('err', { status: 502 }))
+		expect(
+			mlxTts.buildLaunchSpec({
+				paths,
+				repoRoot,
+				runtime: { ...sampleRuntime, id: 'mlx-tts', driver: 'mlx-audio-tts' },
+				primaryModel: sampleSttModel,
+				weightAbsDir: '/tmp/tts',
+			}).command,
+		).toContain('uv')
+		await expect(
+			mlxTts.synthesize(
+				{ input: 'hi', speed: 1 },
+				{
+					runtime: sampleRuntime,
+					model: sampleSttModel,
+					weightAbsDir: '/tmp/tts',
+					baseUrl: 'http://127.0.0.1:18184',
+				},
+			),
+		).rejects.toThrow('Worker TTS failed (502)')
+		await mlxTts.unload({
+			runtime: sampleRuntime,
+			model: sampleSttModel,
+			weightAbsDir: '/tmp/tts',
+			baseUrl: 'http://127.0.0.1:18184',
+		})
+
+		const realReg = new DriverRegistry({ forceMock: false })
+		expect(realReg.resolve('mlx-whisper').kind).toBe('mlx-whisper')
+		const mockReg = new DriverRegistry({ forceMock: true })
+		expect(mockReg.resolve('mlx-whisper').kind).toBe('mock')
+	})
+
+	test('parses macOS vm_stat and sysctl swap usage cleanly', () => {
+		const sampleVmStat = [
+			'Mach Virtual Memory Statistics: (page size of 16384 bytes)',
+			'Pages free:                               100000.',
+			'Pages active:                             200000.',
+			'Pages inactive:                            50000.',
+			'Pages speculative:                         10000.',
+			'Pages purgeable:                            5000.',
+		].join('\n')
+		const parsed = parseVmStatOutput(sampleVmStat, 128 * 1024 ** 3)
+		expect(parsed.availableMemBytes).toBe(165000 * 16384)
+
+		expect(
+			parseSysctlSwapUsedBytes('vm.swapusage: total = 2048.00M  used = 512.00M  free = 1536.00M'),
+		).toBe(512 * 1024 ** 2)
+		expect(
+			parseSysctlSwapUsedBytes('vm.swapusage: total = 1.00G  used = 0.50G  free = 0.50G'),
+		).toBe(Math.round(0.5 * 1024 ** 3))
+		expect(parseSysctlSwapUsedBytes('invalid')).toBe(0)
+
+		const live = readHostMemorySnapshot()
+		expect(live.totalMemBytes).toBeGreaterThan(0)
+		expect(live.availableMemBytes).toBeGreaterThan(0)
+		expect(readHostMemorySnapshot('linux').totalMemBytes).toBeGreaterThan(0)
+		expect(
+			readHostMemorySnapshot('darwin', () => {
+				throw new Error('vm_stat missing')
+			}).availableMemBytes,
+		).toBeGreaterThan(0)
+		expect(
+			readHostMemorySnapshot('darwin', (cmd) => {
+				if (cmd === 'sysctl') throw new Error('sysctl failed')
+				return sampleVmStat
+			}).swapUsedBytes,
+		).toBe(0)
+		expect(getKiwyVersion('/tmp')).toBe('0.0.0')
+	})
+})

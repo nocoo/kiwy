@@ -1,0 +1,34 @@
+import type { DriverKind } from '@kiwy/shared'
+import {
+	type FetchLike,
+	FishDramaDriver,
+	MlxAudioSttDriver,
+	MlxAudioTtsDriver,
+	MlxWhisperDriver,
+} from './http-drivers.ts'
+import { MockRuntimeDriver } from './mock.ts'
+import type { RuntimeDriver } from './types.ts'
+
+export class DriverRegistry {
+	private readonly drivers: Record<DriverKind, RuntimeDriver>
+	private readonly forceMock: boolean
+
+	constructor(options: { forceMock?: boolean; fetchFn?: FetchLike } = {}) {
+		this.forceMock = options.forceMock ?? false
+		const fetchFn = options.fetchFn ?? fetch
+		this.drivers = {
+			'mlx-whisper': new MlxWhisperDriver(fetchFn),
+			'mlx-audio-stt': new MlxAudioSttDriver(fetchFn),
+			'fish-drama': new FishDramaDriver(fetchFn),
+			'mlx-audio-tts': new MlxAudioTtsDriver(fetchFn),
+			mock: new MockRuntimeDriver(),
+		}
+	}
+
+	resolve(kind: DriverKind): RuntimeDriver {
+		if (this.forceMock) {
+			return this.drivers.mock
+		}
+		return this.drivers[kind]
+	}
+}

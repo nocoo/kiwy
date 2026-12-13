@@ -1,0 +1,486 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createSyntheticWav } from '../../src/audio/wav.ts'
+import { runCli } from '../../src/cli/runner.ts'
+import { KiwyApp, startKiwyServer } from '../../src/server/server.ts'
+import { getKiwyVersion } from '../../src/version.ts'
+
+describe('CLI runner and KiwyApp HTTP handlers (unit)', () => {
+	let tempDir: string
+	let homeDir: string
+
+	beforeEach(() => {
+		tempDir = mkdtempSync(join(tmpdir(), 'kiwy-cli-srv-'))
+		homeDir = join(tempDir, 'home')
+	})
+
+	afterEach(() => {
+		rmSync(tempDir, { recursive: true, force: true })
+	})
+
+	test('runs CLI commands cleanly in isolated mock home', async () => {
+		const help = await runCli(['--help'], { homeDir, mockWorkers: true })
+		expect(help.exitCode).toBe(0)
+		expect(help.stdout).toContain('kiwy serve')
+
+		const ver = await runCli(['--version'], { homeDir, mockWorkers: true })
+		expect(ver.exitCode).toBe(0)
+		expect(ver.stdout).toBe(getKiwyVersion())
+
+		const status = await runCli(['status'], { homeDir, mockWorkers: true })
+		expect(status.exitCode).toBe(0)
+		expect(status.stdout).toContain('Models:')
+
+		const models = await runCli(['models'], { homeDir, mockWorkers: true })
+		expect(models.stdout).toContain('whisper-large-v3-turbo')
+
+		const weightsList = await runCli(['weights', 'list'], { homeDir, mockWorkers: true })
+		expect(weightsList.stdout).toContain('mock-whisper-turbo')
+
+		const verify = await runCli(['weights', 'verify', 'mock-whisper-turbo'], {
+			homeDir,
+			mockWorkers: true,
+		})
+		expect(verify.exitCode).toBe(0)
+		expect(verify.stdout).toContain('OK')
+
+		const gc = await runCli(['weights', 'gc'], { homeDir, mockWorkers: true })
+		expect(gc.exitCode).toBe(0)
+		expect(gc.stdout).toContain('GC reclaimed')
+
+		const voices = await runCli(['voices'], { homeDir, mockWorkers: true })
+		expect(voices.stdout).toContain('lizheng')
+
+		const smoke = await runCli(['smoke', 'whisper-large-v3-turbo'], { homeDir, mockWorkers: true })
+		expect(smoke.exitCode).toBe(0)
+		expect(smoke.stdout).toContain('[PASS]')
+
+		const smokeAll = await runCli(['smoke', '--all'], { homeDir, mockWorkers: true })
+		expect(smokeAll.exitCode).toBe(0)
+		expect(smokeAll.stdout).toContain('fish-drama-3')
+
+		const mig = await runCli(['migrate-legacy', '--dry-run'], {
+			homeDir,
+			userHomeDir: join(tempDir, 'empty-user'),
+			mockWorkers: true,
+		})
+		expect(mig.exitCode).toBe(0)
+		expect(mig.stdout).toContain('DRY RUN')
+
+		const unknown = await runCli(['does-not-exist'], { homeDir, mockWorkers: true })
+		expect(unknown.exitCode).toBe(1)
+
+		const verifyMissing = await runCli(['weights', 'verify'], { homeDir, mockWorkers: true })
+		expect(verifyMissing.exitCode).toBe(1)
+		const delMissing = await runCli(['weights', 'delete'], { homeDir, mockWorkers: true })
+		expect(delMissing.exitCode).toBe(1)
+		const delOk = await runCli(['weights', 'delete', 'mock-cohere-transcribe'], {
+			homeDir,
+			mockWorkers: true,
+		})
+		expect(delOk.exitCode).toBe(0)
+
+		const emptyHome = join(tempDir, 'empty-kiwy')
+		expect((await runCli(['models'], { homeDir: emptyHome, mockWorkers: false })).stdout).toContain(
+			'No models',
+		)
+		expect(
+			(await runCli(['weights', 'list'], { homeDir: emptyHome, mockWorkers: false })).stdout,
+		).toContain('No weight assets')
+		expect((await runCli(['voices'], { homeDir: emptyHome, mockWorkers: false })).stdout).toContain(
+			'No voice profiles',
+		)
+
+		let startedPort = 0
+		const serve = await runCli(['serve', '--port', '0', '--mock'], {
+			homeDir,
+			mockWorkers: true,
+			onServeStarted: ({ port, stop }) => {
+				startedPort = port
+				void stop()
+			},
+		})
+		expect(serve.exitCode).toBe(0)
+		expect(startedPort).toBeGreaterThan(0)
+
+		const serveWait = await runCli(['serve', '--port', '0', '--mock'], {
+			homeDir,
+			mockWorkers: true,
+			waitForShutdown: async (stop) => {
+				await stop()
+			},
+		})
+		expect(serveWait.exitCode).toBe(0)
+	})
+
+	test('refuses non-loopback bind host and covers HTTP control plane + static serving', async () => {
+		expect(() => startKiwyServer({ homeDir, host: '0.0.0.0', port: 0, mockWorkers: true })).toThrow(
+			'loopback-only',
+		)
+
+		const staticDir = join(tempDir, 'dist')
+		mkdirSync(staticDir, { recursive: true })
+		writeFileSync(join(staticDir, 'index.html'), '<!doctype html><html><body>Kiwy UI</body></html>')
+		writeFileSync(join(staticDir, 'app.js'), 'console.log("ok")')
+
+		const app = new KiwyApp({
+			homeDir,
+			mockWorkers: true,
+			staticDir,
+			checkRemoteRevision: async () => 'rev-remote-9',
+			transcodeAudio: (wav, fmt) =>
+				fmt === 'mp3' ? new Uint8Array([0x49, 0x44, 0x33, 0x03]) : wav,
+		})
+
+		try {
+			// Static SPA serving
+			const htmlRes = await app.handleRequest(new Request('http://127.0.0.1/models'))
+			expect(htmlRes.status).toBe(200)
+			expect(await htmlRes.text()).toContain('Kiwy UI')
+			const jsRes = await app.handleRequest(new Request('http://127.0.0.1/app.js'))
+			expect(jsRes.headers.get('Content-Type')).toContain('javascript')
+
+			// Health & resources
+			const liveRes = await app.handleRequest(new Request('http://127.0.0.1/api/live'))
+			expect(liveRes.status).toBe(200)
+			const sysRes = await app.handleRequest(new Request('http://127.0.0.1/api/system/resources'))
+			expect(sysRes.status).toBe(200)
+
+			// Models CRUD & Aliases CRUD
+			const modelsRes = await app.handleRequest(new Request('http://127.0.0.1/api/models'))
+			expect(modelsRes.status).toBe(200)
+			const patchModelRes = await app.handleRequest(
+				new Request('http://127.0.0.1/api/models/cohere-transcribe-2.0', {
+					method: 'PATCH',
+					body: JSON.stringify({ displayName: 'Cohere 2 Updated' }),
+				}),
+			)
+			expect(patchModelRes.status).toBe(200)
+
+			const putAlias = await app.handleRequest(
+				new Request('http://127.0.0.1/api/aliases/stt/custom', {
+					method: 'PUT',
+					body: JSON.stringify({ targetModelId: 'whisper-large-v3-turbo', description: 'Custom' }),
+				}),
+			)
+			expect(putAlias.status).toBe(200)
+			const delAlias = await app.handleRequest(
+				new Request('http://127.0.0.1/api/aliases/stt/custom', { method: 'DELETE' }),
+			)
+			expect(delAlias.status).toBe(200)
+
+			// Runtimes actions + logs
+			for (const action of ['start', 'smoke', 'unload', 'restart', 'stop'] as const) {
+				const r = await app.handleRequest(
+					new Request(`http://127.0.0.1/api/runtimes/mock-stt-rt/${action}`, { method: 'POST' }),
+				)
+				expect(r.status).toBe(200)
+			}
+			const logsRes = await app.handleRequest(
+				new Request('http://127.0.0.1/api/runtimes/mock-stt-rt/logs'),
+			)
+			expect(logsRes.status).toBe(200)
+
+			// Weights check-update, verify, gc, install, upgrade, delete-preview, delete
+			const srcV1 = join(tempDir, 'w-v1')
+			const srcV2 = join(tempDir, 'w-v2')
+			mkdirSync(srcV1, { recursive: true })
+			mkdirSync(srcV2, { recursive: true })
+			writeFileSync(join(srcV1, 'w.bin'), 'v1')
+			writeFileSync(join(srcV2, 'w.bin'), 'v2-new')
+
+			const installRes = await app.handleRequest(
+				new Request('http://127.0.0.1/api/weights/install', {
+					method: 'POST',
+					body: JSON.stringify({
+						id: 'temp-weight',
+						displayName: 'Temp',
+						sourceRepo: 'local/temp',
+						sourceDir: srcV1,
+						revision: 'r1',
+						license: 'MIT',
+					}),
+				}),
+			)
+			expect(installRes.status).toBe(201)
+
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/api/weights/temp-weight/verify', { method: 'POST' }),
+					)
+				).status,
+			).toBe(200)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/api/weights/temp-weight/check-update', {
+							method: 'POST',
+						}),
+					)
+				).status,
+			).toBe(200)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/api/weights/temp-weight/upgrade', {
+							method: 'POST',
+							body: JSON.stringify({ newRevision: 'r2', sourceDir: srcV2 }),
+						}),
+					)
+				).status,
+			).toBe(200)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/api/weights/temp-weight/delete-preview'),
+					)
+				).status,
+			).toBe(200)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/api/weights/temp-weight', { method: 'DELETE' }),
+					)
+				).status,
+			).toBe(200)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/api/weights/gc', { method: 'POST' }),
+					)
+				).status,
+			).toBe(200)
+
+			// STT all formats + TTS mp3 transcode + realtime streaming guard + usage summary
+			const wav = createSyntheticWav({ durationMs: 400, sampleRate: 16000 })
+			for (const fmt of ['json', 'verbose_json', 'text', 'srt', 'vtt']) {
+				const form = new FormData()
+				form.append('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'clip.wav')
+				form.append('model', 'stt/default')
+				form.append('response_format', fmt)
+				const sttRes = await app.handleRequest(
+					new Request('http://127.0.0.1/v1/audio/transcriptions', { method: 'POST', body: form }),
+				)
+				expect(sttRes.status).toBe(200)
+			}
+
+			const rtBlocked = await app.handleRequest(
+				new Request('http://127.0.0.1/v1/audio/transcriptions/realtime?model=stt/default'),
+			)
+			expect(rtBlocked.status).toBe(400)
+
+			const mp3Res = await app.handleRequest(
+				new Request('http://127.0.0.1/v1/audio/speech', {
+					method: 'POST',
+					body: JSON.stringify({
+						model: 'tts/default',
+						input: '你好',
+						voice: 'lizheng',
+						response_format: 'mp3',
+					}),
+				}),
+			)
+			expect(mp3Res.status).toBe(200)
+			expect(mp3Res.headers.get('Content-Type')).toBe('audio/mpeg')
+
+			// Voices upload + Range audio + auto-transcribe + patch + delete
+			const vForm = new FormData()
+			vForm.append('id', 'test-voice')
+			vForm.append('displayName', 'Test Voice')
+			vForm.append('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'v.wav')
+			const vCreate = await app.handleRequest(
+				new Request('http://127.0.0.1/api/voices', { method: 'POST', body: vForm }),
+			)
+			expect(vCreate.status).toBe(201)
+			const vRange = await app.handleRequest(
+				new Request('http://127.0.0.1/api/voices/test-voice/audio', {
+					headers: { Range: 'bytes=0-63' },
+				}),
+			)
+			expect(vRange.status).toBe(206)
+			const vTrans = await app.handleRequest(
+				new Request('http://127.0.0.1/api/voices/test-voice/transcribe', {
+					method: 'POST',
+					body: JSON.stringify({ model: 'stt/default' }),
+				}),
+			)
+			expect(vTrans.status).toBe(200)
+			const vDel = await app.handleRequest(
+				new Request('http://127.0.0.1/api/voices/test-voice', { method: 'DELETE' }),
+			)
+			expect(vDel.status).toBe(200)
+
+			// Jobs submit + get + wait + artifacts
+			const jSubmit = await app.handleRequest(
+				new Request('http://127.0.0.1/api/jobs/tts', {
+					method: 'POST',
+					body: JSON.stringify({
+						model: 'tts/default',
+						voice: 'lizheng',
+						verifySttModel: 'stt/default',
+						input: '第一句。第二句。',
+					}),
+				}),
+			)
+			expect(jSubmit.status).toBe(202)
+			const jBody = (await jSubmit.json()) as { job: { id: string } }
+			await app.jobs.waitForJob(jBody.job.id)
+			const jEvents = await app.handleRequest(
+				new Request(`http://127.0.0.1/api/jobs/${jBody.job.id}/events`),
+			)
+			expect(jEvents.status).toBe(200)
+			const jArt = await app.handleRequest(
+				new Request(`http://127.0.0.1/api/jobs/${jBody.job.id}/artifacts/master.wav`),
+			)
+			expect(jArt.status).toBe(200)
+
+			const summaryRes = await app.handleRequest(new Request('http://127.0.0.1/api/usage/summary'))
+			expect(summaryRes.status).toBe(200)
+			const eventsRes = await app.handleRequest(new Request('http://127.0.0.1/api/usage/events'))
+			expect(eventsRes.status).toBe(200)
+
+			// Exercise remaining Control Plane endpoints (weights list/migrate, runtimes list/SSE, models POST/DELETE, aliases GET, jobs list/get/cancel/resume, 404)
+			expect((await app.handleRequest(new Request('http://127.0.0.1/api/weights'))).status).toBe(
+				200,
+			)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/api/weights/migrate', {
+							method: 'POST',
+							body: JSON.stringify({ dryRun: true, mode: 'copy' }),
+						}),
+					)
+				).status,
+			).toBe(200)
+			expect((await app.handleRequest(new Request('http://127.0.0.1/api/runtimes'))).status).toBe(
+				200,
+			)
+			expect((await app.handleRequest(new Request('http://127.0.0.1/api/aliases'))).status).toBe(
+				200,
+			)
+			expect((await app.handleRequest(new Request('http://127.0.0.1/api/voices'))).status).toBe(200)
+			expect((await app.handleRequest(new Request('http://127.0.0.1/api/jobs'))).status).toBe(200)
+			expect(
+				(await app.handleRequest(new Request(`http://127.0.0.1/api/jobs/${jBody.job.id}`))).status,
+			).toBe(200)
+			expect(
+				(
+					await app.handleRequest(
+						new Request(`http://127.0.0.1/api/jobs/${jBody.job.id}/cancel`, { method: 'POST' }),
+					)
+				).status,
+			).toBe(200)
+			expect(
+				(
+					await app.handleRequest(
+						new Request(`http://127.0.0.1/api/jobs/${jBody.job.id}/resume`, { method: 'POST' }),
+					)
+				).status,
+			).toBe(200)
+			await app.jobs.waitForJob(jBody.job.id)
+
+			const sseLogs = await app.handleRequest(
+				new Request('http://127.0.0.1/api/runtimes/mock-stt-rt/logs?follow=1'),
+			)
+			expect(sseLogs.status).toBe(200)
+			const reader = sseLogs.body?.getReader()
+			if (reader) {
+				app.runtimes.appendLog('mock-stt-rt', 'stdout', 'live-sse-line')
+				await reader.read()
+				await reader.cancel()
+			}
+
+			// Cover /v1/models, /v1/models/:id, TTS smoke, voice PATCH, and startKiwyServer lifecycle
+			expect((await app.handleRequest(new Request('http://127.0.0.1/v1/models'))).status).toBe(200)
+			expect(
+				(await app.handleRequest(new Request('http://127.0.0.1/v1/models/stt/default'))).status,
+			).toBe(200)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/api/runtimes/mock-tts-rt/smoke', { method: 'POST' }),
+					)
+				).status,
+			).toBe(200)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/api/voices/lizheng', {
+							method: 'PATCH',
+							body: JSON.stringify({ consentNote: 'updated-note' }),
+						}),
+					)
+				).status,
+			).toBe(200)
+
+			// Exercise real Bun.serve loopback server start + stop and default ffmpeg PCM transcode
+			const liveSrv = startKiwyServer({
+				homeDir: join(tempDir, 'srv-home'),
+				port: 0,
+				mockWorkers: true,
+			})
+			try {
+				const liveCheck = await fetch(`${liveSrv.baseUrl}/api/live`)
+				expect(liveCheck.status).toBe(200)
+				const pcmRes = await fetch(`${liveSrv.baseUrl}/v1/audio/speech`, {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({
+						model: 'tts/default',
+						input: 'hi',
+						voice: 'lizheng',
+						response_format: 'pcm',
+						sample_rate: 16000,
+					}),
+				})
+				expect(pcmRes.status).toBe(200)
+			} finally {
+				await liveSrv.stop()
+			}
+
+			const regModel = await app.handleRequest(
+				new Request('http://127.0.0.1/api/models', {
+					method: 'POST',
+					body: JSON.stringify({
+						id: 'extra-stt',
+						displayName: 'Extra STT',
+						task: 'stt',
+						family: 'Whisper',
+						vendor: 'openai',
+						runtimeId: 'mock-stt-rt',
+						weightAssetId: 'mock-whisper-turbo',
+						upstreamModelRef: 'extra-stt',
+						capabilities: {
+							task: 'stt',
+							batch: true,
+							streaming: false,
+							partials: false,
+							wordTimestamps: false,
+							diarization: false,
+							hotwords: { supported: false },
+							autoLanguage: true,
+							languages: ['en'],
+						},
+					}),
+				}),
+			)
+			expect(regModel.status).toBe(201)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/api/models/extra-stt', { method: 'DELETE' }),
+					)
+				).status,
+			).toBe(200)
+			expect(
+				(await app.handleRequest(new Request('http://127.0.0.1/api/does-not-exist'))).status,
+			).toBe(404)
+		} finally {
+			await app.close()
+		}
+	})
+})

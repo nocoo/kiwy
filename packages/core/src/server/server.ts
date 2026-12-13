@@ -1,0 +1,1347 @@
+import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import { extname, join, resolve } from 'node:path'
+import type {
+	LiveHealthResponse,
+	OpenAiModelEntry,
+	OpenAiTranscriptionResponse,
+	PublicModel,
+	SttCapabilities,
+	SystemResources,
+	TtsCapabilities,
+} from '@kiwy/shared'
+import { isValidLogicalId } from '@kiwy/shared'
+import { createSyntheticWav, parseWavBuffer } from '../audio/wav.ts'
+import { seedMockCatalog } from '../catalog.ts'
+import { KiwyDatabase, type ModelRow, toPublicWeightAsset } from '../db/database.ts'
+import { DriverRegistry } from '../drivers/registry.ts'
+import {
+	type NormalizedSttResult,
+	type NormalizedTtsResult,
+	estimateTokenCount,
+	formatSrt,
+	formatVtt,
+} from '../drivers/types.ts'
+import { type KiwyHomePaths, ensureKiwyHome, getForbiddenHostRoots } from '../home.ts'
+import { JobManager } from '../jobs/job-manager.ts'
+import { MemoryBudgetError, RuntimeManager } from '../runtime/runtime-manager.ts'
+import { type HostMemorySnapshot, readHostMemorySnapshot } from '../runtime/system-memory.ts'
+import { findRepoRoot, getKiwyVersion } from '../version.ts'
+import { VoiceManager } from '../voices/voice-manager.ts'
+import { runLegacyMigration } from '../weights/legacy-migrator.ts'
+import { WeightManager, computeDiskBreakdown } from '../weights/weight-manager.ts'
+
+export interface KiwyAppOptions {
+	homeDir?: string
+	repoRoot?: string
+	mockWorkers?: boolean
+	seedMock?: boolean
+	staticDir?: string
+	getMemorySnapshot?: () => HostMemorySnapshot
+	checkRemoteRevision?: (sourceRepo: string) => Promise<string | null>
+	transcodeAudio?: (
+		wavBytes: Uint8Array,
+		format: 'wav' | 'mp3' | 'pcm',
+		sampleRate: number,
+	) => Uint8Array
+}
+
+export class KiwyApp {
+	readonly paths: KiwyHomePaths
+	readonly db: KiwyDatabase
+	readonly weights: WeightManager
+	readonly voices: VoiceManager
+	readonly drivers: DriverRegistry
+	readonly runtimes: RuntimeManager
+	readonly jobs: JobManager
+	readonly version: string
+	readonly mockWorkers: boolean
+	readonly staticDir: string | null
+	readonly startedAtMs: number
+	private readonly forbiddenRoots: string[]
+	private readonly getMemorySnapshot: () => HostMemorySnapshot
+	private readonly transcodeAudio: NonNullable<KiwyAppOptions['transcodeAudio']>
+
+	constructor(options: KiwyAppOptions = {}) {
+		this.paths = ensureKiwyHome(options.homeDir)
+		this.db = new KiwyDatabase(this.paths.dbFile)
+		this.mockWorkers = options.mockWorkers ?? process.env.KIWY_MOCK_WORKERS === '1'
+		this.version = getKiwyVersion()
+		this.startedAtMs = Date.now()
+		this.staticDir = options.staticDir ? resolve(options.staticDir) : null
+		this.forbiddenRoots = getForbiddenHostRoots(this.paths)
+		this.getMemorySnapshot = options.getMemorySnapshot ?? readHostMemorySnapshot
+		this.transcodeAudio = options.transcodeAudio ?? defaultTranscodeAudio
+
+		this.weights = new WeightManager(this.paths, this.db, {
+			checkRemoteRevision: options.checkRemoteRevision,
+		})
+		this.voices = new VoiceManager(this.paths, this.db)
+		this.drivers = new DriverRegistry({ forceMock: this.mockWorkers })
+		this.runtimes = new RuntimeManager(this.paths, this.db, this.weights, this.drivers, {
+			repoRoot: options.repoRoot ?? findRepoRoot(),
+			getMemorySnapshot: this.getMemorySnapshot,
+		})
+
+		if (options.seedMock ?? (this.mockWorkers && this.db.listModels().length === 0)) {
+			seedMockCatalog(this.paths, this.db)
+		}
+
+		this.jobs = new JobManager(this.paths, this.db, {
+			synthesizeSegment: async (params) => {
+				const resolved = this.db.resolveModelOrAlias(params.modelId)
+				if (!resolved || resolved.model.task !== 'tts') {
+					throw new Error(`TTS model not found: ${params.modelId}`)
+				}
+				const voiceData = params.voiceId ? this.voices.getVerifiedAudio(params.voiceId) : null
+				const { result } = await this.runtimes.executeOnModel(
+					resolved.model,
+					async (ctx, driver) => {
+						if (!driver.synthesize) {
+							throw new Error(`Driver ${driver.kind} does not support TTS`)
+						}
+						return driver.synthesize(
+							{
+								input: params.text,
+								voice: params.voiceId ?? undefined,
+								referenceAudioAbsPath: voiceData?.absPath,
+								referenceText: voiceData?.profile.referenceText,
+								speed: params.speed,
+								instructions: params.instructions,
+								seed: params.seed,
+							},
+							ctx,
+						)
+					},
+				)
+				return result
+			},
+			verifyAudioWithStt: async ({ sttModelId, audioBytes }) => {
+				const resolved = this.db.resolveModelOrAlias(sttModelId)
+				if (!resolved || resolved.model.task !== 'stt') {
+					throw new Error(`STT model not found: ${sttModelId}`)
+				}
+				const { result } = await this.runtimes.executeOnModel(
+					resolved.model,
+					async (ctx, driver) => {
+						if (!driver.transcribe) {
+							throw new Error(`Driver ${driver.kind} does not support STT`)
+						}
+						return driver.transcribe(
+							{
+								audioBytes,
+								filename: 'verify.wav',
+								mimeType: 'audio/wav',
+								wordTimestamps: false,
+							},
+							ctx,
+						)
+					},
+				)
+				return { text: result.text, decodeMs: result.decodeMs }
+			},
+		})
+	}
+
+	async close(): Promise<void> {
+		await this.runtimes.stopAll()
+		this.db.close()
+	}
+
+	private sanitizeMessage(message: string): string {
+		let sanitized = message
+		for (const root of this.forbiddenRoots) {
+			if (root) {
+				sanitized = sanitized.replaceAll(root, '<kiwy-managed>')
+			}
+		}
+		return sanitized
+	}
+
+	private jsonResponse(
+		body: unknown,
+		status = 200,
+		extraHeaders?: Record<string, string>,
+	): Response {
+		return new Response(JSON.stringify(body), {
+			status,
+			headers: {
+				'Content-Type': 'application/json; charset=utf-8',
+				...extraHeaders,
+			},
+		})
+	}
+
+	private errorResponse(
+		status: number,
+		code: string,
+		message: string,
+		extra?: Record<string, unknown>,
+	): Response {
+		return this.jsonResponse(
+			{
+				error: {
+					code,
+					message: this.sanitizeMessage(message),
+					...extra,
+				},
+			},
+			status,
+		)
+	}
+
+	private toPublicModel(model: ModelRow): PublicModel {
+		const weight = this.db.getWeightAsset(model.weightAssetId)
+		return {
+			id: model.id,
+			displayName: model.displayName,
+			task: model.task,
+			family: model.family,
+			vendor: model.vendor,
+			runtimeId: model.runtimeId,
+			weightAssetId: model.weightAssetId,
+			upstreamModelRef: model.upstreamModelRef,
+			capabilities: model.capabilities,
+			defaults: model.defaults,
+			enabled: model.enabled,
+			aliases: this.db.listAliasesForModel(model.id),
+			runtimeStatus: this.runtimes.getRuntimeStatus(model.runtimeId),
+			sizeBytes: weight?.sizeBytes ?? 0,
+			license: weight?.license ?? 'Unknown',
+			quantization: weight?.quantization ?? null,
+			activeRevision: weight?.activeRevision ?? 'local',
+			latestRemoteRevision: weight?.latestRemoteRevision ?? null,
+			usage: this.db.getUsageRollupForModel(model.id),
+		}
+	}
+
+	private toOpenAiModelEntry(model: ModelRow, idOverride?: string): OpenAiModelEntry {
+		const pub = this.toPublicModel(model)
+		return {
+			id: idOverride ?? pub.id,
+			object: 'model',
+			owned_by: pub.vendor,
+			kiwy: {
+				task: pub.task,
+				family: pub.family,
+				runtimeId: pub.runtimeId,
+				runtimeStatus: pub.runtimeStatus,
+				aliases: pub.aliases,
+				quantization: pub.quantization,
+				sizeBytes: pub.sizeBytes,
+				license: pub.license,
+				capabilities: pub.capabilities,
+			},
+		}
+	}
+
+	async runSmokeForModel(modelIdOrAlias: string): Promise<{
+		modelId: string
+		task: string
+		ok: boolean
+		decodeMs: number
+		detail: string
+	}> {
+		const resolved = this.db.resolveModelOrAlias(modelIdOrAlias)
+		if (!resolved) {
+			throw new Error(`Model not found: ${modelIdOrAlias}`)
+		}
+		const { model } = resolved
+		if (model.task === 'stt') {
+			const wav = createSyntheticWav({ durationMs: 500, sampleRate: 16000 })
+			const { result } = await this.runtimes.executeOnModel(model, async (ctx, driver) => {
+				if (!driver.transcribe) throw new Error('Driver does not support STT')
+				return driver.transcribe(
+					{
+						audioBytes: wav,
+						filename: 'smoke.wav',
+						mimeType: 'audio/wav',
+						language: 'auto',
+						wordTimestamps: false,
+					},
+					ctx,
+				)
+			})
+			return {
+				modelId: model.id,
+				task: model.task,
+				ok: true,
+				decodeMs: result.decodeMs,
+				detail: result.text.slice(0, 80) || '(empty transcript)',
+			}
+		}
+
+		const voices = this.voices.listVoices()
+		const firstVoice = voices[0]
+		const voiceData = firstVoice ? this.voices.getVerifiedAudio(firstVoice.id) : null
+		const { result } = await this.runtimes.executeOnModel(model, async (ctx, driver) => {
+			if (!driver.synthesize) throw new Error('Driver does not support TTS')
+			return driver.synthesize(
+				{
+					input: 'Kiwy smoke test.',
+					voice: firstVoice?.id,
+					referenceAudioAbsPath: voiceData?.absPath,
+					referenceText: voiceData?.profile.referenceText,
+					speed: 1.0,
+				},
+				ctx,
+			)
+		})
+		return {
+			modelId: model.id,
+			task: model.task,
+			ok: result.audioBytes.byteLength > 44,
+			decodeMs: result.decodeMs,
+			detail: `${result.sampleRate} Hz, ${result.durationMs} ms`,
+		}
+	}
+
+	async handleRequest(req: Request): Promise<Response> {
+		const url = new URL(req.url)
+		const pathname = url.pathname
+		const method = req.method.toUpperCase()
+
+		try {
+			// --- Control Plane: Health & System ---
+			if (method === 'GET' && pathname === '/api/live') {
+				const payload: LiveHealthResponse = {
+					ok: true,
+					version: this.version,
+					uptimeSec: Math.floor((Date.now() - this.startedAtMs) / 1000),
+					homeInitialized: true,
+					mockWorkers: this.mockWorkers,
+				}
+				return this.jsonResponse(payload)
+			}
+
+			if (method === 'GET' && pathname === '/api/system/resources') {
+				const mem = this.getMemorySnapshot()
+				const payload: SystemResources = {
+					totalMemBytes: mem.totalMemBytes,
+					availableMemBytes: mem.availableMemBytes,
+					swapUsedBytes: mem.swapUsedBytes,
+					workersVramBytes: this.runtimes.getTotalWorkersVramBytes(),
+					disk: computeDiskBreakdown(this.paths),
+				}
+				return this.jsonResponse(payload)
+			}
+
+			// --- OpenAI Compatible Data Plane (/v1/*) ---
+			if (method === 'GET' && pathname === '/v1/models') {
+				const models = this.db.listModels().filter((m) => m.enabled)
+				const data: OpenAiModelEntry[] = models.map((m) => this.toOpenAiModelEntry(m))
+				for (const alias of this.db.listAliases()) {
+					const target = models.find((m) => m.id === alias.targetModelId)
+					if (target) {
+						data.push(this.toOpenAiModelEntry(target, alias.alias))
+					}
+				}
+				return this.jsonResponse({ object: 'list', data })
+			}
+
+			if (method === 'GET' && pathname.startsWith('/v1/models/')) {
+				const rawId = decodeURIComponent(pathname.slice('/v1/models/'.length))
+				const resolved = this.db.resolveModelOrAlias(rawId)
+				if (!resolved || !resolved.model.enabled) {
+					return this.errorResponse(404, 'model_not_found', `Model not found: ${rawId}`)
+				}
+				return this.jsonResponse(
+					this.toOpenAiModelEntry(resolved.model, resolved.aliasUsed ?? resolved.model.id),
+				)
+			}
+
+			if (method === 'POST' && pathname === '/v1/audio/transcriptions') {
+				return await this.handleSttTranscription(req)
+			}
+
+			if (method === 'POST' && pathname === '/v1/audio/speech') {
+				return await this.handleTtsSpeech(req)
+			}
+
+			if (pathname === '/v1/audio/transcriptions/realtime') {
+				const modelParam = url.searchParams.get('model') ?? 'stt/default'
+				const resolved = this.db.resolveModelOrAlias(modelParam)
+				if (!resolved) {
+					return this.errorResponse(404, 'model_not_found', `Model not found: ${modelParam}`)
+				}
+				const caps = resolved.model.capabilities as SttCapabilities
+				if (!caps.streaming) {
+					return this.errorResponse(
+						400,
+						'streaming_not_supported',
+						`Model '${resolved.model.id}' is batch-only (capabilities.streaming = false) and does not support realtime WebSocket transcription.`,
+					)
+				}
+				return this.errorResponse(501, 'streaming_not_implemented', 'Streaming backend unavailable')
+			}
+
+			// --- Control Plane: Weights ---
+			if (method === 'GET' && pathname === '/api/weights') {
+				return this.jsonResponse({
+					weights: this.db.listWeightAssets().map(toPublicWeightAsset),
+					disk: computeDiskBreakdown(this.paths),
+				})
+			}
+
+			if (method === 'POST' && pathname === '/api/weights/install') {
+				const body = (await req.json()) as {
+					id?: string
+					displayName?: string
+					sourceKind?: 'huggingface' | 'local_import'
+					sourceRepo?: string
+					sourceDir?: string
+					revision?: string
+					quantization?: string | null
+					license?: string
+				}
+				if (!body.id || !body.displayName || !body.sourceRepo || !body.sourceDir || !body.license) {
+					return this.errorResponse(
+						400,
+						'invalid_request',
+						'id, displayName, sourceRepo, sourceDir, and license are required',
+					)
+				}
+				const asset = this.weights.installFromLocalDirectory({
+					id: body.id,
+					displayName: body.displayName,
+					sourceKind: body.sourceKind,
+					sourceRepo: body.sourceRepo,
+					sourceDir: body.sourceDir,
+					revision: body.revision,
+					quantization: body.quantization ?? null,
+					license: body.license,
+				})
+				return this.jsonResponse({ weight: toPublicWeightAsset(asset) }, 201)
+			}
+
+			if (method === 'POST' && pathname === '/api/weights/migrate') {
+				const body = (await req.json().catch(() => ({}))) as {
+					dryRun?: boolean
+					mode?: 'copy' | 'move'
+				}
+				const report = runLegacyMigration(this.db, this.weights, this.voices, {
+					dryRun: body.dryRun !== false,
+					mode: body.mode === 'move' ? 'move' : 'copy',
+				})
+				return this.jsonResponse(report)
+			}
+
+			if (method === 'POST' && pathname === '/api/weights/gc') {
+				const gc = this.weights.runGc()
+				return this.jsonResponse({ ...gc, disk: computeDiskBreakdown(this.paths) })
+			}
+
+			const weightMatch =
+				/^\/api\/weights\/([^/]+)(?:\/(verify|check-update|upgrade|delete-preview))?$/.exec(
+					pathname,
+				)
+			if (weightMatch) {
+				const assetId = decodeURIComponent(weightMatch[1] ?? '')
+				const action = weightMatch[2]
+				if (method === 'GET' && action === 'delete-preview') {
+					return this.jsonResponse(this.weights.getDeletePreview(assetId))
+				}
+				if (method === 'POST' && action === 'verify') {
+					return this.jsonResponse(this.weights.verifyWeight(assetId))
+				}
+				if (method === 'POST' && action === 'check-update') {
+					return this.jsonResponse(await this.weights.checkUpdate(assetId))
+				}
+				if (method === 'POST' && action === 'upgrade') {
+					const body = (await req.json()) as {
+						newRevision?: string
+						sourceDir?: string
+						quantization?: string | null
+					}
+					if (!body.newRevision || !body.sourceDir) {
+						return this.errorResponse(
+							400,
+							'invalid_request',
+							'newRevision and sourceDir are required',
+						)
+					}
+					const updated = await this.weights.upgradeWeight(assetId, {
+						newRevision: body.newRevision,
+						sourceDir: body.sourceDir,
+						quantization: body.quantization,
+					})
+					return this.jsonResponse({ weight: toPublicWeightAsset(updated) })
+				}
+				if (method === 'DELETE' && !action) {
+					const result = await this.weights.deleteWeight(assetId, {
+						onStopRuntime: async (rtId) => {
+							await this.runtimes.stopRuntime(rtId)
+						},
+					})
+					return this.jsonResponse(result)
+				}
+			}
+
+			// --- Control Plane: Runtimes ---
+			if (method === 'GET' && pathname === '/api/runtimes') {
+				return this.jsonResponse({ runtimes: this.runtimes.listPublicRuntimes() })
+			}
+
+			const runtimeMatch =
+				/^\/api\/runtimes\/([^/]+)\/(start|stop|restart|unload|smoke|logs)$/.exec(pathname)
+			if (runtimeMatch) {
+				const rtId = decodeURIComponent(runtimeMatch[1] ?? '')
+				const action = runtimeMatch[2]
+				if (method === 'POST' && action === 'start') {
+					return this.jsonResponse({ runtime: await this.runtimes.startRuntime(rtId) })
+				}
+				if (method === 'POST' && action === 'stop') {
+					return this.jsonResponse({ runtime: await this.runtimes.stopRuntime(rtId) })
+				}
+				if (method === 'POST' && action === 'restart') {
+					return this.jsonResponse({ runtime: await this.runtimes.restartRuntime(rtId) })
+				}
+				if (method === 'POST' && action === 'unload') {
+					return this.jsonResponse({ runtime: await this.runtimes.unloadRuntime(rtId) })
+				}
+				if (method === 'POST' && action === 'smoke') {
+					const rtModels = this.db.listModelsByRuntime(rtId)
+					const first = rtModels[0]
+					if (!first) {
+						return this.errorResponse(404, 'no_models', `Runtime ${rtId} has no models`)
+					}
+					return this.jsonResponse(await this.runSmokeForModel(first.id))
+				}
+				if (method === 'GET' && action === 'logs') {
+					if (url.searchParams.get('follow') === '1') {
+						return this.streamRuntimeLogs(rtId)
+					}
+					const tail = Number(url.searchParams.get('tail') ?? 100)
+					return this.jsonResponse({ logs: this.runtimes.getLogs(rtId, tail) })
+				}
+			}
+
+			// --- Control Plane: Models & Aliases ---
+			if (method === 'GET' && pathname === '/api/models') {
+				return this.jsonResponse({
+					models: this.db.listModels().map((m) => this.toPublicModel(m)),
+					aliases: this.db.listAliases(),
+				})
+			}
+
+			if (method === 'POST' && pathname === '/api/models') {
+				const body = (await req.json()) as Partial<ModelRow>
+				if (
+					!body.id ||
+					!isValidLogicalId(body.id) ||
+					!body.displayName ||
+					!body.task ||
+					!body.family ||
+					!body.vendor ||
+					!body.runtimeId ||
+					!body.weightAssetId ||
+					!body.upstreamModelRef ||
+					!body.capabilities
+				) {
+					return this.errorResponse(
+						400,
+						'invalid_request',
+						'Missing required model registration fields',
+					)
+				}
+				const now = new Date().toISOString()
+				const row: ModelRow = {
+					id: body.id,
+					displayName: body.displayName,
+					task: body.task,
+					family: body.family,
+					vendor: body.vendor,
+					runtimeId: body.runtimeId,
+					weightAssetId: body.weightAssetId,
+					upstreamModelRef: body.upstreamModelRef,
+					capabilities: body.capabilities,
+					defaults: body.defaults ?? {},
+					enabled: body.enabled ?? true,
+					createdAt: now,
+					updatedAt: now,
+				}
+				this.db.upsertModel(row)
+				return this.jsonResponse({ model: this.toPublicModel(row) }, 201)
+			}
+
+			if (pathname.startsWith('/api/models/')) {
+				const modelId = decodeURIComponent(pathname.slice('/api/models/'.length))
+				if (method === 'PATCH') {
+					const existing = this.db.getModel(modelId)
+					if (!existing) {
+						return this.errorResponse(404, 'model_not_found', `Model not found: ${modelId}`)
+					}
+					const patch = (await req.json()) as {
+						displayName?: string
+						enabled?: boolean
+						defaults?: Record<string, unknown>
+					}
+					const updated: ModelRow = {
+						...existing,
+						displayName: patch.displayName ?? existing.displayName,
+						enabled: patch.enabled ?? existing.enabled,
+						defaults: patch.defaults ?? existing.defaults,
+						updatedAt: new Date().toISOString(),
+					}
+					this.db.upsertModel(updated)
+					return this.jsonResponse({ model: this.toPublicModel(updated) })
+				}
+				if (method === 'DELETE') {
+					const deleted = this.db.deleteModel(modelId)
+					if (!deleted) {
+						return this.errorResponse(404, 'model_not_found', `Model not found: ${modelId}`)
+					}
+					return this.jsonResponse({ deleted: true, modelId })
+				}
+			}
+
+			if (method === 'GET' && pathname === '/api/aliases') {
+				return this.jsonResponse({ aliases: this.db.listAliases() })
+			}
+
+			if (pathname.startsWith('/api/aliases/')) {
+				const aliasName = decodeURIComponent(pathname.slice('/api/aliases/'.length))
+				if (method === 'PUT') {
+					if (!isValidLogicalId(aliasName)) {
+						return this.errorResponse(400, 'invalid_alias', `Invalid alias: ${aliasName}`)
+					}
+					const body = (await req.json()) as { targetModelId?: string; description?: string }
+					if (!body.targetModelId || !this.db.getModel(body.targetModelId)) {
+						return this.errorResponse(
+							404,
+							'model_not_found',
+							`Target model not found: ${body.targetModelId ?? ''}`,
+						)
+					}
+					const saved = this.db.setAlias(aliasName, body.targetModelId, body.description ?? '')
+					return this.jsonResponse({ alias: saved })
+				}
+				if (method === 'DELETE') {
+					const removed = this.db.deleteAlias(aliasName)
+					if (!removed) {
+						return this.errorResponse(404, 'alias_not_found', `Alias not found: ${aliasName}`)
+					}
+					return this.jsonResponse({ deleted: true, alias: aliasName })
+				}
+			}
+
+			// --- Control Plane: Voices ---
+			if (method === 'GET' && pathname === '/api/voices') {
+				return this.jsonResponse({ voices: this.voices.listVoices() })
+			}
+
+			if (method === 'POST' && pathname === '/api/voices') {
+				const form = await req.formData()
+				const id = String(form.get('id') ?? '').trim()
+				const displayName = String(form.get('displayName') ?? id).trim()
+				const language = String(form.get('language') ?? 'zh').trim()
+				const genderRaw = String(form.get('gender') ?? 'unknown')
+				const gender =
+					genderRaw === 'male' || genderRaw === 'female' || genderRaw === 'neutral'
+						? genderRaw
+						: 'unknown'
+				const referenceText = String(form.get('referenceText') ?? '')
+				const consentNote = String(form.get('consentNote') ?? '')
+				const file = form.get('file')
+				if (!(file instanceof File)) {
+					return this.errorResponse(400, 'missing_audio', 'WAV file field is required')
+				}
+				const audioBytes = new Uint8Array(await file.arrayBuffer())
+				const voice = this.voices.createVoice({
+					id,
+					displayName,
+					language,
+					gender,
+					audioBytes,
+					referenceText,
+					transcriptVerified: referenceText.trim().length > 0,
+					consentNote,
+				})
+				return this.jsonResponse({ voice }, 201)
+			}
+
+			const voiceMatch = /^\/api\/voices\/([^/]+)(?:\/(audio|transcribe))?$/.exec(pathname)
+			if (voiceMatch) {
+				const voiceId = decodeURIComponent(voiceMatch[1] ?? '')
+				const sub = voiceMatch[2]
+				if (method === 'GET' && sub === 'audio') {
+					const { audioBytes } = this.voices.getVerifiedAudio(voiceId)
+					return serveRangeBytes(req, audioBytes, 'audio/wav')
+				}
+				if (method === 'POST' && sub === 'transcribe') {
+					const body = (await req.json().catch(() => ({}))) as { model?: string }
+					const sttRef = body.model?.trim() || 'stt/default'
+					const resolved = this.db.resolveModelOrAlias(sttRef)
+					if (!resolved || resolved.model.task !== 'stt') {
+						return this.errorResponse(404, 'stt_model_not_found', `STT model not found: ${sttRef}`)
+					}
+					const { audioBytes } = this.voices.getVerifiedAudio(voiceId)
+					const { result } = await this.runtimes.executeOnModel(
+						resolved.model,
+						async (ctx, driver) => {
+							if (!driver.transcribe) throw new Error('Driver does not support STT')
+							return driver.transcribe(
+								{
+									audioBytes,
+									filename: `${voiceId}.wav`,
+									mimeType: 'audio/wav',
+									language: 'auto',
+									wordTimestamps: false,
+								},
+								ctx,
+							)
+						},
+					)
+					const updated = this.voices.updateVoice(voiceId, {
+						referenceText: result.text,
+						transcriptVerified: false,
+					})
+					return this.jsonResponse({ voice: updated, sttModelId: resolved.model.id })
+				}
+				if (method === 'PATCH' && !sub) {
+					const patch = (await req.json()) as Parameters<VoiceManager['updateVoice']>[1]
+					const updated = this.voices.updateVoice(voiceId, patch)
+					return this.jsonResponse({ voice: updated })
+				}
+				if (method === 'DELETE' && !sub) {
+					const deleted = this.voices.deleteVoice(voiceId)
+					if (!deleted) {
+						return this.errorResponse(404, 'voice_not_found', `Voice not found: ${voiceId}`)
+					}
+					return this.jsonResponse({ deleted: true, voiceId })
+				}
+			}
+
+			// --- Control Plane: Async Longform TTS Jobs ---
+			if (method === 'POST' && pathname === '/api/jobs/tts') {
+				const body = (await req.json()) as {
+					model?: string
+					voice?: string | null
+					verifySttModel?: string | null
+					preset?: 'raw' | 'podcast-target-v2'
+					input?: string
+					maxChunkChars?: number
+					speed?: number
+					instructions?: string
+					seed?: number
+				}
+				if (!body.input?.trim()) {
+					return this.errorResponse(400, 'invalid_request', 'input text is required')
+				}
+				const resolved = this.db.resolveModelOrAlias(body.model?.trim() || 'tts/default')
+				if (!resolved || resolved.model.task !== 'tts') {
+					return this.errorResponse(
+						404,
+						'model_not_found',
+						`TTS model not found: ${body.model ?? 'tts/default'}`,
+					)
+				}
+				const job = this.jobs.submitLongformTts({
+					modelId: resolved.model.id,
+					voiceId: body.voice ?? null,
+					verifySttModelId: body.verifySttModel ?? null,
+					preset: body.preset,
+					text: body.input,
+					maxChunkChars: body.maxChunkChars,
+					speed: body.speed,
+					instructions: body.instructions,
+					seed: body.seed,
+				})
+				return this.jsonResponse({ job }, 202)
+			}
+
+			if (method === 'GET' && pathname === '/api/jobs') {
+				return this.jsonResponse({ jobs: this.jobs.listJobs() })
+			}
+
+			const jobArtifactMatch = /^\/api\/jobs\/([^/]+)\/artifacts\/([^/]+)$/.exec(pathname)
+			if (method === 'GET' && jobArtifactMatch) {
+				const jobId = decodeURIComponent(jobArtifactMatch[1] ?? '')
+				const fileName = decodeURIComponent(jobArtifactMatch[2] ?? '')
+				const { bytes, contentType } = this.jobs.getArtifactBytes(jobId, fileName)
+				return serveRangeBytes(req, bytes, contentType)
+			}
+
+			const jobMatch = /^\/api\/jobs\/([^/]+)(?:\/(events|cancel|resume))?$/.exec(pathname)
+			if (jobMatch) {
+				const jobId = decodeURIComponent(jobMatch[1] ?? '')
+				const action = jobMatch[2]
+				if (method === 'GET' && !action) {
+					const job = this.jobs.getJob(jobId)
+					if (!job) return this.errorResponse(404, 'job_not_found', `Job not found: ${jobId}`)
+					return this.jsonResponse({ job })
+				}
+				if (method === 'GET' && action === 'events') {
+					return this.streamJobEvents(jobId)
+				}
+				if (method === 'POST' && action === 'cancel') {
+					return this.jsonResponse({ job: this.jobs.cancelJob(jobId) })
+				}
+				if (method === 'POST' && action === 'resume') {
+					return this.jsonResponse({ job: this.jobs.resumeJob(jobId) })
+				}
+			}
+
+			// --- Control Plane: Usage & Audit ---
+			if (method === 'GET' && pathname === '/api/usage/events') {
+				const limit = Number(url.searchParams.get('limit') ?? 100)
+				const modelId = url.searchParams.get('modelId') ?? undefined
+				const caller = url.searchParams.get('caller') ?? undefined
+				return this.jsonResponse({
+					events: this.db.listUsageEvents({ limit, modelId, caller }),
+				})
+			}
+
+			if (method === 'GET' && pathname === '/api/usage/summary') {
+				return this.jsonResponse(this.db.getUsageSummary())
+			}
+
+			// --- Static Web Dashboard (when serving prebuilt packages/web/dist) ---
+			if (this.staticDir && (method === 'GET' || method === 'HEAD')) {
+				const served = this.serveStaticAsset(pathname)
+				if (served) return served
+			}
+
+			return this.errorResponse(404, 'not_found', `Route not found: ${method} ${pathname}`)
+		} catch (error) {
+			if (error instanceof MemoryBudgetError) {
+				return this.errorResponse(503, 'memory_budget_exceeded', error.message, {
+					requiredMb: error.requiredMb,
+					availableMb: Math.round(error.availableMb),
+					activeRuntimes: error.activeRuntimes,
+				})
+			}
+			const msg = error instanceof Error ? error.message : String(error)
+			const status = msg.includes('not found')
+				? 404
+				: msg.includes('Invalid') || msg.includes('cannot') || msg.includes('already')
+					? 400
+					: 500
+			return this.errorResponse(status, 'request_failed', msg)
+		}
+	}
+
+	private async handleSttTranscription(req: Request): Promise<Response> {
+		const requestId = `req-${randomUUID().slice(0, 12)}`
+		const startedAt = performance.now()
+		const caller = resolveCaller(req)
+		const form = await req.formData()
+		const file = form.get('file')
+		const rawModel = String(form.get('model') ?? '').trim()
+		if (!(file instanceof File) || !rawModel) {
+			return this.errorResponse(400, 'invalid_request', 'file and model fields are required')
+		}
+
+		const resolved = this.db.resolveModelOrAlias(rawModel)
+		if (!resolved || !resolved.model.enabled || resolved.model.task !== 'stt') {
+			return this.errorResponse(404, 'model_not_found', `STT model not found: ${rawModel}`)
+		}
+		const { model, aliasUsed } = resolved
+		const language = form.get('language') ? String(form.get('language')) : undefined
+		const prompt = form.get('prompt') ? String(form.get('prompt')) : undefined
+		const responseFormat = String(form.get('response_format') ?? 'json').toLowerCase()
+		const granularities = form.getAll('timestamp_granularities[]').map(String)
+		const wordTimestamps = granularities.includes('word') || responseFormat === 'verbose_json'
+
+		const audioBytes = new Uint8Array(await file.arrayBuffer())
+
+		let sttResult: NormalizedSttResult
+		let queueMs = 0
+		try {
+			const exec = await this.runtimes.executeOnModel(model, async (ctx, driver) => {
+				if (!driver.transcribe) {
+					throw new Error(`Driver ${driver.kind} does not support STT`)
+				}
+				return driver.transcribe(
+					{
+						audioBytes,
+						filename: file.name || 'audio.wav',
+						mimeType: file.type || 'audio/wav',
+						language,
+						prompt,
+						wordTimestamps,
+					},
+					ctx,
+				)
+			})
+			sttResult = exec.result
+			queueMs = exec.queueMs
+		} catch (error) {
+			const totalMs = performance.now() - startedAt
+			const msg = error instanceof Error ? error.message : String(error)
+			this.db.recordUsageEvent({
+				id: randomUUID(),
+				requestId,
+				task: 'stt',
+				modelId: model.id,
+				aliasUsed,
+				runtimeId: model.runtimeId,
+				caller,
+				voiceId: null,
+				status: 'error',
+				httpStatus: error instanceof MemoryBudgetError ? 503 : 500,
+				audioDurationMs: null,
+				inputChars: null,
+				outputChars: null,
+				outputBytes: null,
+				queueMs,
+				decodeMs: null,
+				totalMs,
+				rtfx: null,
+				warnings: [],
+				errorMessage: this.sanitizeMessage(msg),
+				createdAt: new Date().toISOString(),
+			})
+			throw error
+		}
+
+		const totalMs = performance.now() - startedAt
+		const audioDurationMs = Math.round(sttResult.durationSec * 1000)
+		const rtfx =
+			sttResult.decodeMs > 0 && audioDurationMs > 0
+				? Number((audioDurationMs / sttResult.decodeMs).toFixed(2))
+				: null
+
+		this.db.recordUsageEvent({
+			id: randomUUID(),
+			requestId,
+			task: 'stt',
+			modelId: model.id,
+			aliasUsed,
+			runtimeId: model.runtimeId,
+			caller,
+			voiceId: null,
+			status: 'ok',
+			httpStatus: 200,
+			audioDurationMs,
+			inputChars: null,
+			outputChars: sttResult.text.length,
+			outputBytes: null,
+			queueMs: Number(queueMs.toFixed(2)),
+			decodeMs: Number(sttResult.decodeMs.toFixed(2)),
+			totalMs: Number(totalMs.toFixed(2)),
+			rtfx,
+			warnings: sttResult.warnings,
+			errorMessage: null,
+			createdAt: new Date().toISOString(),
+		})
+
+		const headers: Record<string, string> = {
+			'X-Decode-Ms': sttResult.decodeMs.toFixed(2),
+			'X-Kiwy-Queue-Ms': queueMs.toFixed(2),
+			'X-Kiwy-Model': model.id,
+			'X-Kiwy-Runtime': model.runtimeId,
+			'X-Kiwy-Request-Id': requestId,
+		}
+		if (sttResult.warnings.length > 0) {
+			headers['X-Kiwy-Warnings'] = sttResult.warnings.join(',')
+		}
+
+		if (responseFormat === 'text') {
+			return new Response(sttResult.text, {
+				status: 200,
+				headers: { ...headers, 'Content-Type': 'text/plain; charset=utf-8' },
+			})
+		}
+		if (responseFormat === 'srt') {
+			return new Response(formatSrt(sttResult), {
+				status: 200,
+				headers: { ...headers, 'Content-Type': 'application/x-subrip; charset=utf-8' },
+			})
+		}
+		if (responseFormat === 'vtt') {
+			return new Response(formatVtt(sttResult), {
+				status: 200,
+				headers: { ...headers, 'Content-Type': 'text/vtt; charset=utf-8' },
+			})
+		}
+		if (responseFormat === 'verbose_json') {
+			const payload: OpenAiTranscriptionResponse = {
+				task: 'transcribe',
+				language: sttResult.language,
+				duration: sttResult.durationSec,
+				text: sttResult.text,
+				words: sttResult.words,
+			}
+			return this.jsonResponse(payload, 200, headers)
+		}
+		return this.jsonResponse({ text: sttResult.text }, 200, headers)
+	}
+
+	private async handleTtsSpeech(req: Request): Promise<Response> {
+		const requestId = `req-${randomUUID().slice(0, 12)}`
+		const startedAt = performance.now()
+		const caller = resolveCaller(req)
+		const body = (await req.json()) as {
+			model?: string
+			input?: string
+			voice?: string
+			response_format?: 'wav' | 'mp3' | 'pcm'
+			speed?: number
+			instructions?: string
+			sample_rate?: number | null
+			seed?: number
+		}
+
+		if (!body.model?.trim() || !body.input?.trim()) {
+			return this.errorResponse(400, 'invalid_request', 'model and input are required')
+		}
+
+		const resolved = this.db.resolveModelOrAlias(body.model.trim())
+		if (!resolved || !resolved.model.enabled || resolved.model.task !== 'tts') {
+			return this.errorResponse(404, 'model_not_found', `TTS model not found: ${body.model}`)
+		}
+		const { model, aliasUsed } = resolved
+		const caps = model.capabilities as TtsCapabilities
+		const estTokens = estimateTokenCount(body.input)
+		if (caps.maxSyncTokens && estTokens > caps.maxSyncTokens) {
+			return this.errorResponse(
+				400,
+				'input_too_long_for_sync',
+				`Input (~${estTokens} tokens) exceeds sync limit (${caps.maxSyncTokens}) for ${model.id}; use POST /api/jobs/tts instead.`,
+				{ estimatedTokens: estTokens, maxSyncTokens: caps.maxSyncTokens },
+			)
+		}
+
+		const responseFormat = body.response_format ?? 'wav'
+		if (!caps.supportedFormats.includes(responseFormat)) {
+			return this.errorResponse(
+				400,
+				'unsupported_format',
+				`Format '${responseFormat}' is not supported by ${model.id}`,
+			)
+		}
+
+		let voiceAbsPath: string | undefined
+		let voiceRefText: string | undefined
+		let voiceIdUsed: string | null = null
+		if (body.voice?.trim()) {
+			const profile = this.db.getVoiceProfile(body.voice.trim())
+			if (profile) {
+				const verified = this.voices.getVerifiedAudio(profile.id)
+				voiceAbsPath = verified.absPath
+				voiceRefText = verified.profile.referenceText
+				voiceIdUsed = profile.id
+			} else if (!caps.presetVoices) {
+				return this.errorResponse(
+					404,
+					'voice_not_found',
+					`Voice profile '${body.voice}' not found in Kiwy voice library`,
+				)
+			} else {
+				voiceIdUsed = body.voice.trim()
+			}
+		}
+
+		const { result, queueMs } = await this.runtimes.executeOnModel(
+			model,
+			async (ctx, driver): Promise<NormalizedTtsResult> => {
+				if (!driver.synthesize) {
+					throw new Error(`Driver ${driver.kind} does not support TTS`)
+				}
+				return driver.synthesize(
+					{
+						input: body.input ?? '',
+						voice: voiceIdUsed ?? undefined,
+						referenceAudioAbsPath: voiceAbsPath,
+						referenceText: voiceRefText,
+						speed: body.speed ?? 1.0,
+						instructions: body.instructions,
+						seed: body.seed,
+						sampleRate: body.sample_rate ?? null,
+					},
+					ctx,
+				)
+			},
+		)
+
+		let outputBytes = result.audioBytes
+		let outputSampleRate = result.sampleRate
+		let outputDurationMs = result.durationMs
+		const requestedSampleRate =
+			typeof body.sample_rate === 'number' && body.sample_rate > 0 ? body.sample_rate : null
+
+		if (
+			responseFormat !== 'wav' ||
+			(requestedSampleRate && requestedSampleRate !== result.sampleRate)
+		) {
+			const targetRate = requestedSampleRate ?? result.sampleRate
+			outputBytes = this.transcodeAudio(result.audioBytes, responseFormat, targetRate)
+			outputSampleRate = targetRate
+			if (responseFormat === 'wav') {
+				outputDurationMs = parseWavBuffer(outputBytes).durationMs
+			}
+		}
+
+		const totalMs = performance.now() - startedAt
+		const rtfx =
+			result.decodeMs > 0 && outputDurationMs > 0
+				? Number((outputDurationMs / result.decodeMs).toFixed(2))
+				: null
+
+		this.db.recordUsageEvent({
+			id: randomUUID(),
+			requestId,
+			task: 'tts',
+			modelId: model.id,
+			aliasUsed,
+			runtimeId: model.runtimeId,
+			caller,
+			voiceId: voiceIdUsed,
+			status: 'ok',
+			httpStatus: 200,
+			audioDurationMs: outputDurationMs,
+			inputChars: body.input.length,
+			outputChars: null,
+			outputBytes: outputBytes.byteLength,
+			queueMs: Number(queueMs.toFixed(2)),
+			decodeMs: Number(result.decodeMs.toFixed(2)),
+			totalMs: Number(totalMs.toFixed(2)),
+			rtfx,
+			warnings: result.warnings,
+			errorMessage: null,
+			createdAt: new Date().toISOString(),
+		})
+
+		const contentType =
+			responseFormat === 'mp3' ? 'audio/mpeg' : responseFormat === 'pcm' ? 'audio/pcm' : 'audio/wav'
+
+		const bodyPayload = new Uint8Array(outputBytes.byteLength)
+		bodyPayload.set(outputBytes)
+
+		return new Response(bodyPayload, {
+			status: 200,
+			headers: {
+				'Content-Type': contentType,
+				'Content-Length': String(outputBytes.byteLength),
+				'X-Audio-Sample-Rate': String(outputSampleRate),
+				'X-Audio-Duration-Ms': String(outputDurationMs),
+				'X-Decode-Ms': result.decodeMs.toFixed(2),
+				'X-Kiwy-Queue-Ms': queueMs.toFixed(2),
+				'X-Kiwy-Model': model.id,
+				'X-Kiwy-Runtime': model.runtimeId,
+				'X-Kiwy-Request-Id': requestId,
+			},
+		})
+	}
+
+	private streamRuntimeLogs(runtimeId: string): Response {
+		const encoder = new TextEncoder()
+		let unsubscribe: (() => void) | null = null
+		const stream = new ReadableStream<Uint8Array>({
+			start: (controller) => {
+				for (const entry of this.runtimes.getLogs(runtimeId, 50)) {
+					controller.enqueue(encoder.encode(`data: ${JSON.stringify(entry)}\n\n`))
+				}
+				unsubscribe = this.runtimes.subscribeLogs(runtimeId, (entry) => {
+					controller.enqueue(encoder.encode(`data: ${JSON.stringify(entry)}\n\n`))
+				})
+			},
+			cancel: () => {
+				unsubscribe?.()
+			},
+		})
+		return new Response(stream, {
+			headers: {
+				'Content-Type': 'text/event-stream',
+				'Cache-Control': 'no-cache',
+			},
+		})
+	}
+
+	private streamJobEvents(jobId: string): Response {
+		const current = this.jobs.getJob(jobId)
+		if (!current) {
+			return this.errorResponse(404, 'job_not_found', `Job not found: ${jobId}`)
+		}
+		const encoder = new TextEncoder()
+		let unsubscribe: (() => void) | null = null
+		const stream = new ReadableStream<Uint8Array>({
+			start: (controller) => {
+				controller.enqueue(encoder.encode(`data: ${JSON.stringify(current)}\n\n`))
+				if (
+					current.status === 'completed' ||
+					current.status === 'failed' ||
+					current.status === 'cancelled'
+				) {
+					controller.close()
+					return
+				}
+				unsubscribe = this.jobs.subscribe(jobId, (record) => {
+					controller.enqueue(encoder.encode(`data: ${JSON.stringify(record)}\n\n`))
+					if (
+						record.status === 'completed' ||
+						record.status === 'failed' ||
+						record.status === 'cancelled'
+					) {
+						unsubscribe?.()
+						controller.close()
+					}
+				})
+			},
+			cancel: () => {
+				unsubscribe?.()
+			},
+		})
+		return new Response(stream, {
+			headers: {
+				'Content-Type': 'text/event-stream',
+				'Cache-Control': 'no-cache',
+			},
+		})
+	}
+
+	private serveStaticAsset(pathname: string): Response | null {
+		if (!this.staticDir || !existsSync(this.staticDir)) return null
+		if (pathname.startsWith('/api/') || pathname.startsWith('/v1/')) return null
+		const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '')
+		let target = resolve(this.staticDir, rel)
+		if (!target.startsWith(this.staticDir)) return null
+		if (!existsSync(target) || statSync(target).isDirectory()) {
+			target = join(this.staticDir, 'index.html')
+			if (!existsSync(target)) return null
+		}
+		const data = new Uint8Array(readFileSync(target))
+		return new Response(data, {
+			headers: { 'Content-Type': contentTypeForExt(extname(target)) },
+		})
+	}
+}
+
+export interface RunningKiwyServer {
+	app: KiwyApp
+	server: ReturnType<typeof Bun.serve>
+	baseUrl: string
+	port: number
+	stop: () => Promise<void>
+}
+
+export function startKiwyServer(
+	options: KiwyAppOptions & { host?: string; port?: number } = {},
+): RunningKiwyServer {
+	const host = options.host ?? '127.0.0.1'
+	if (host !== '127.0.0.1' && host !== 'localhost' && host !== '::1') {
+		throw new Error(`Kiwy is loopback-only and refuses non-loopback host: ${host}`)
+	}
+	const app = new KiwyApp(options)
+	const server = Bun.serve({
+		hostname: host,
+		port: options.port ?? 37070,
+		fetch: (req) => app.handleRequest(req),
+	})
+	const actualPort = server.port ?? options.port ?? 37070
+	const baseUrl = `http://${host}:${actualPort}`
+
+	return {
+		app,
+		server,
+		baseUrl,
+		port: actualPort,
+		stop: async () => {
+			server.stop(true)
+			await app.close()
+		},
+	}
+}
+
+function resolveCaller(req: Request): string {
+	const explicit = req.headers.get('X-Kiwy-Caller')?.trim()
+	if (explicit) return explicit.slice(0, 64)
+	const ua = req.headers.get('User-Agent')?.trim()
+	if (ua) return ua.split('/')[0]?.slice(0, 64) || 'unknown'
+	return 'unknown'
+}
+
+function serveRangeBytes(req: Request, bytes: Uint8Array, contentType: string): Response {
+	const rangeHeader = req.headers.get('Range')
+	const total = bytes.byteLength
+	if (rangeHeader) {
+		const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim())
+		if (match) {
+			const start = match[1] ? Number(match[1]) : 0
+			const end = match[2] ? Math.min(total - 1, Number(match[2])) : total - 1
+			if (
+				Number.isFinite(start) &&
+				Number.isFinite(end) &&
+				start >= 0 &&
+				start <= end &&
+				start < total
+			) {
+				const slice = bytes.subarray(start, end + 1)
+				const copy = new Uint8Array(slice.byteLength)
+				copy.set(slice)
+				return new Response(copy, {
+					status: 206,
+					headers: {
+						'Content-Type': contentType,
+						'Accept-Ranges': 'bytes',
+						'Content-Range': `bytes ${start}-${end}/${total}`,
+						'Content-Length': String(copy.byteLength),
+					},
+				})
+			}
+		}
+	}
+	const copy = new Uint8Array(total)
+	copy.set(bytes)
+	return new Response(copy, {
+		status: 200,
+		headers: {
+			'Content-Type': contentType,
+			'Accept-Ranges': 'bytes',
+			'Content-Length': String(total),
+		},
+	})
+}
+
+function defaultTranscodeAudio(
+	wavBytes: Uint8Array,
+	format: 'wav' | 'mp3' | 'pcm',
+	sampleRate: number,
+): Uint8Array {
+	const args = [
+		'-hide_banner',
+		'-loglevel',
+		'error',
+		'-i',
+		'pipe:0',
+		'-ar',
+		String(sampleRate),
+		'-ac',
+		'1',
+	]
+	if (format === 'mp3') {
+		args.push('-f', 'mp3', 'pipe:1')
+	} else if (format === 'pcm') {
+		args.push('-f', 's16le', 'pipe:1')
+	} else {
+		args.push('-f', 'wav', 'pipe:1')
+	}
+	const out = execFileSync('ffmpeg', args, {
+		input: Buffer.from(wavBytes),
+		maxBuffer: 64 * 1024 * 1024,
+	})
+	return new Uint8Array(out)
+}
+
+function contentTypeForExt(ext: string): string {
+	switch (ext.toLowerCase()) {
+		case '.html':
+			return 'text/html; charset=utf-8'
+		case '.js':
+			return 'application/javascript; charset=utf-8'
+		case '.css':
+			return 'text/css; charset=utf-8'
+		case '.svg':
+			return 'image/svg+xml'
+		case '.png':
+			return 'image/png'
+		case '.json':
+			return 'application/json; charset=utf-8'
+		case '.woff2':
+			return 'font/woff2'
+		default:
+			return 'application/octet-stream'
+	}
+}
