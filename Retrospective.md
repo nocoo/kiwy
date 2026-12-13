@@ -15,3 +15,8 @@ Accident narratives for this repo.
 - **What happened**: All 5 Playwright E2E specs failed strict heading resolution because each view rendered two `<h1>` elements with the same page title—one inside `AppHeader` (`title={meta.title}`) and one inside `<PageHeader title="..." />`.
 - **Root cause**: Passing `title` to `AppHeader` while already rendering a page-level `<PageHeader>` duplicated the document heading and violated single-`<h1>` accessibility semantics.
 - **Fix**: Removed `title` from `AppHeader` in `AppFrame.tsx` so `AppHeader` renders breadcrumbs cleanly while `<PageHeader>` owns the single `<h1>` per page.
+
+## 2026-12-13 · Real-machine migration: streaming WAV placeholder & FastAPI ForwardRef
+
+- **What happened**: Live migration failed on `longlangmoyue.wav` (`chunk 'data' exceeds buffer length` with placeholder `0x7fffff9b`), and live MLX smoke failed in FastAPI routes with `PydanticUserError` (`ForwardRef('UploadFile')`) caused by `from __future__ import annotations` combined with local imports inside `create_app()`.
+- **Fix**: Updated `parseWavBuffer` to resolve streaming `data` chunk placeholders (`>= 0x7fffff00` / `0xffffffff`) to EOF, switched worker endpoints to `app.add_api_route` with explicit `Request` annotations, and incorporated macOS `memory_pressure` into host available-memory accounting.

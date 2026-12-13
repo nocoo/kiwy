@@ -45,6 +45,7 @@ bun run build && bun run test:package && bun run test:e2e
 - [总体架构、统一权重仓与工作台设计](docs/01-architecture.md)
 - [对外接口规范、异构 Driver 抽象与权重生命周期](docs/02-protocols-drivers-and-weight-lifecycle.md)
 - [质量槽位、CI/版本控制与分阶段路线图](docs/03-quality-ci-versioning-and-roadmap.md)
+- [本机存量迁移实录与下游消费方迁移指南](docs/04-consumer-migration-guide.md)
 - [项目工程契约（AGENTS.md）](AGENTS.md)
 - [事故复盘（Retrospective.md）](Retrospective.md)
 

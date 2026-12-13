@@ -1,11 +1,11 @@
 # Kiwy
 
 Local-first self-hosted STT & TTS platform: unified weight store, isolated workers, OpenAI-compatible loopback API, and Basalt MVVM UI on Bun + React 19.
-Docs: [README](README.md) · [Architecture](docs/01-architecture.md) · [Protocols & Weights](docs/02-protocols-drivers-and-weight-lifecycle.md) · [Quality & Roadmap](docs/03-quality-ci-versioning-and-roadmap.md) · [Retrospective](Retrospective.md)
+Docs: [README](README.md) · [Architecture](docs/01-architecture.md) · [Protocols & Weights](docs/02-protocols-drivers-and-weight-lifecycle.md) · [Quality & Roadmap](docs/03-quality-ci-versioning-and-roadmap.md) · [Consumer Migration](docs/04-consumer-migration-guide.md) · [Retrospective](Retrospective.md)
 
 ## Commands & Pitfalls
 
-- Dev: `bun run dev` (`https://kiwy.dev.hexly.ai`, `:7070` + daemon `:37070`); hooks: `bun run hooks:install`.
+- Dev: `bun run dev` (`https://kiwy.dev.hexly.ai`, `:7070` + daemon `:37070`); hooks: `bun run hooks:install`; runtimes: `bun run runtimes:setup`.
 - CLI: `bun run kiwy -- <serve|status|models|weights|voices|smoke|migrate-legacy --dry-run>`.
 - E2E order: `bun run build` before `bun run test:e2e`; never build inside E2E (`:17070` / `:27070`, `KIWY_MOCK_WORKERS=1`).
 - Worker venvs: never `mv` `.venv/` across paths; rebuild via `uv sync` under `~/.kiwy/runtimes/`.

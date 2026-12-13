@@ -45,6 +45,7 @@ bun run build && bun run test:package && bun run test:e2e
 - [Architecture, Unified Weight Store, and Dashboard Design](01-architecture.md)
 - [Protocols, Heterogeneous Drivers, and Weight Lifecycle](02-protocols-drivers-and-weight-lifecycle.md)
 - [Quality Slots, CI/Versioning, and Phased Roadmap](03-quality-ci-versioning-and-roadmap.md)
+- [Local Migration Ledger & Consumer Migration Guide](04-consumer-migration-guide.md)
 - [Project Engineering Handbook (AGENTS.md)](../AGENTS.md)
 - [Accident Log (Retrospective.md)](../Retrospective.md)
 
