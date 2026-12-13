@@ -1,0 +1,73 @@
+export type KiwyRoute = 'overview' | 'models' | 'playground' | 'voices' | 'activity'
+
+export interface RouteMeta {
+	route: KiwyRoute
+	path: string
+	label: string
+	title: string
+	description: string
+	group: 'workspace' | 'assets'
+}
+
+export const KIWY_ROUTES: readonly RouteMeta[] = [
+	{
+		route: 'overview',
+		path: '/',
+		label: 'Overview',
+		title: 'Overview & Storage',
+		description:
+			'Unified local STT & TTS gateway telemetry, disk accounting, and cold-model cleanup.',
+		group: 'workspace',
+	},
+	{
+		route: 'models',
+		path: '/models',
+		label: 'Models & Weights',
+		title: 'Models, Weights & Runtimes',
+		description:
+			'Manage local weights, verify integrity, control isolated runtimes, and route logical aliases.',
+		group: 'assets',
+	},
+	{
+		route: 'playground',
+		path: '/playground',
+		label: 'Playground',
+		title: 'STT & TTS Playground',
+		description:
+			'Exercise local speech recognition and synthesis through the unified /v1/* gateway.',
+		group: 'workspace',
+	},
+	{
+		route: 'voices',
+		path: '/voices',
+		label: 'Voices',
+		title: 'Reference Voice Library',
+		description:
+			'Manage SHA-256 verified reference audio clips and auto-draft transcripts with local STT.',
+		group: 'assets',
+	},
+	{
+		route: 'activity',
+		path: '/activity',
+		label: 'Jobs & Usage',
+		title: 'Longform Jobs & Usage Audit',
+		description:
+			'Track async longform TTS jobs, local STT verification artifacts, and per-model call telemetry.',
+		group: 'workspace',
+	},
+]
+
+export function parseRoute(pathname: string): KiwyRoute {
+	const cleaned = pathname.replace(/\/+$/, '') || '/'
+	const matched = KIWY_ROUTES.find((r) => r.path === cleaned)
+	return matched ? matched.route : 'overview'
+}
+
+export function routeToPath(route: KiwyRoute): string {
+	return KIWY_ROUTES.find((r) => r.route === route)?.path ?? '/'
+}
+
+export function getRouteMeta(route: KiwyRoute): RouteMeta {
+	const found = KIWY_ROUTES.find((r) => r.route === route)
+	return found ?? (KIWY_ROUTES[0] as RouteMeta)
+}

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="UTF-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+		<title>Kiwy — Local STT & TTS Gateway</title>
+		<script>
+			(() => {
+				let stored = null;
+				try {
+					stored = window.localStorage.getItem('theme');
+				} catch {
+					// Fallback cleanly to system preference when storage is blocked
+				}
+				const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+				const isDark = stored === 'dark' || (stored !== 'light' && prefersDark);
+				document.documentElement.classList.toggle('dark', isDark);
+				document.documentElement.classList.toggle('light', !isDark);
+				document.documentElement.dataset.mode = isDark ? 'dark' : 'light';
+			})();
+		</script>
+	</head>
+	<body>
+		<div id="root"></div>
+		<script type="module" src="/src/main.tsx"></script>
+	</body>
+</html>

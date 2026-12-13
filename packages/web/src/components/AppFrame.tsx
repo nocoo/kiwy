@@ -1,0 +1,142 @@
+import { AppHeader } from '@nocoo/basalt/components/app-header'
+import { AppMain, AppShell, AppSkipLink } from '@nocoo/basalt/components/app-shell'
+import { Badge } from '@nocoo/basalt/components/badge'
+import {
+	ContentIsland,
+	Sidebar,
+	SidebarBrand,
+	SidebarFooter,
+	SidebarGroup,
+	SidebarHeader,
+	SidebarIconItem,
+	SidebarItem,
+	SidebarNav,
+	SidebarProvider,
+	SidebarToggle,
+} from '@nocoo/basalt/components/sidebar'
+import { ThemeToggle } from '@nocoo/basalt/components/theme-toggle'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@nocoo/basalt/components/tooltip'
+import { Activity, AudioWaveform, Cpu, FlaskConical, HardDrive, Mic } from '@nocoo/basalt/icons'
+import type { ReactNode } from 'react'
+import { KIWY_ROUTES, type KiwyRoute, getRouteMeta } from '../viewmodels/navigation.state.ts'
+
+const ROUTE_ICONS: Record<KiwyRoute, typeof HardDrive> = {
+	overview: HardDrive,
+	models: Cpu,
+	playground: FlaskConical,
+	voices: Mic,
+	activity: Activity,
+}
+
+export function AppFrame({
+	activeRoute,
+	version,
+	mockWorkers,
+	collapsed,
+	onCollapsedChange,
+	onNavigate,
+	children,
+}: {
+	activeRoute: KiwyRoute
+	version: string
+	mockWorkers: boolean
+	collapsed: boolean
+	onCollapsedChange: (next: boolean) => void
+	onNavigate: (route: KiwyRoute) => void
+	children: ReactNode
+}) {
+	const meta = getRouteMeta(activeRoute)
+
+	const renderGroup = (group: 'workspace' | 'assets', label: string) => {
+		const items = KIWY_ROUTES.filter((item) => item.group === group)
+		if (collapsed) {
+			return items.map((item) => {
+				const Icon = ROUTE_ICONS[item.route]
+				return (
+					<Tooltip key={item.route} delayDuration={0}>
+						<TooltipTrigger asChild>
+							<SidebarIconItem
+								active={activeRoute === item.route}
+								aria-label={item.label}
+								onClick={() => onNavigate(item.route)}
+							>
+								<Icon className="size-basalt-icon-lg shrink-0" />
+							</SidebarIconItem>
+						</TooltipTrigger>
+						<TooltipContent side="right" sideOffset={8}>
+							{item.label}
+						</TooltipContent>
+					</Tooltip>
+				)
+			})
+		}
+
+		return (
+			<SidebarGroup key={group} label={label} defaultOpen>
+				<div className="flex flex-col gap-basalt-nav-gap">
+					{items.map((item) => {
+						const Icon = ROUTE_ICONS[item.route]
+						return (
+							<SidebarItem
+								key={item.route}
+								active={activeRoute === item.route}
+								onClick={() => onNavigate(item.route)}
+							>
+								<Icon className="size-basalt-icon-lg shrink-0" />
+								<span className="flex-1 truncate text-left">{item.label}</span>
+							</SidebarItem>
+						)
+					})}
+				</div>
+			</SidebarGroup>
+		)
+	}
+
+	return (
+		<SidebarProvider collapsed={collapsed} onCollapsedChange={onCollapsedChange}>
+			<AppShell layout="workspace" className="relative">
+				<AppSkipLink>Skip to main content</AppSkipLink>
+				<Sidebar collapsed={collapsed}>
+					<SidebarHeader>
+						<SidebarBrand
+							logo={
+								<span className="flex size-6 shrink-0 items-center justify-center rounded-basalt-sm bg-basalt-primary text-basalt-primary-foreground">
+									<AudioWaveform className="size-4" />
+								</span>
+							}
+							name="Kiwy"
+							version={`v${version}`}
+							action={<SidebarToggle />}
+						/>
+					</SidebarHeader>
+					<SidebarNav>
+						{renderGroup('workspace', 'Gateway')}
+						{renderGroup('assets', 'Local Assets')}
+					</SidebarNav>
+					{!collapsed && (
+						<SidebarFooter className="px-3 pb-3">
+							<div className="flex items-center justify-between gap-2 rounded-basalt-md bg-basalt-muted/60 px-2.5 py-2 text-xs text-basalt-muted-foreground">
+								<span className="font-mono">127.0.0.1</span>
+								<Badge tone={mockWorkers ? 'warning' : 'success'} dot>
+									{mockWorkers ? 'Mock Mode' : 'Local MLX'}
+								</Badge>
+							</div>
+						</SidebarFooter>
+					)}
+				</Sidebar>
+				<AppMain>
+					<AppHeader
+						breadcrumbs={[{ label: 'Kiwy' }, { label: meta.label }]}
+						title={meta.title}
+						actions={<ThemeToggle />}
+					/>
+					<div className="flex min-h-0 min-w-0 flex-1 flex-col px-basalt-space-lg pb-basalt-space-lg md:px-basalt-layout-sm md:pb-basalt-layout-sm">
+						<ContentIsland>
+							<div className="mx-auto flex w-full max-w-6xl flex-col gap-6 p-6">{children}</div>
+						</ContentIsland>
+					</div>
+				</AppMain>
+			</AppShell>
+		</SidebarProvider>
+	)
+}
