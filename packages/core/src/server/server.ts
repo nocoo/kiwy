@@ -1337,6 +1337,8 @@ function contentTypeForExt(ext: string): string {
 			return 'image/svg+xml'
 		case '.png':
 			return 'image/png'
+		case '.ico':
+			return 'image/x-icon'
 		case '.json':
 			return 'application/json; charset=utf-8'
 		case '.woff2':

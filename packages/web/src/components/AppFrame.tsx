@@ -1,4 +1,4 @@
-import { AppHeader } from '@nocoo/basalt/components/app-header'
+import { AppHeader, ProjectLinks } from '@nocoo/basalt/components/app-header'
 import { AppMain, AppShell, AppSkipLink } from '@nocoo/basalt/components/app-shell'
 import { Badge } from '@nocoo/basalt/components/badge'
 import {
@@ -16,7 +16,7 @@ import {
 } from '@nocoo/basalt/components/sidebar'
 import { ThemeToggle } from '@nocoo/basalt/components/theme-toggle'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@nocoo/basalt/components/tooltip'
-import { Activity, AudioWaveform, Cpu, FlaskConical, HardDrive, Mic } from '@nocoo/basalt/icons'
+import { Activity, Cpu, FlaskConical, HardDrive, Mic } from '@nocoo/basalt/icons'
 import type { ReactNode } from 'react'
 import { KIWY_ROUTES, type KiwyRoute, getRouteMeta } from '../viewmodels/navigation.state.ts'
 
@@ -100,9 +100,15 @@ export function AppFrame({
 					<SidebarHeader>
 						<SidebarBrand
 							logo={
-								<span className="flex size-6 shrink-0 items-center justify-center rounded-basalt-sm bg-basalt-primary text-basalt-primary-foreground">
-									<AudioWaveform className="size-4" />
-								</span>
+								<img
+									src="/logo-64.png"
+									srcSet="/logo-64.png 1x, /logo-128.png 2x"
+									alt=""
+									width={24}
+									height={24}
+									data-testid="sidebar-logo"
+									className="size-6 shrink-0 object-contain"
+								/>
 							}
 							name="Kiwy"
 							version={`v${version}`}
@@ -127,7 +133,12 @@ export function AppFrame({
 				<AppMain>
 					<AppHeader
 						breadcrumbs={[{ label: 'Kiwy' }, { label: meta.label }]}
-						actions={<ThemeToggle />}
+						actions={
+							<div className="flex items-center gap-1">
+								<ProjectLinks github="nocoo/kiwy" hexly="kiwy" name="Kiwy" />
+								<ThemeToggle />
+							</div>
+						}
 					/>
 					<div className="flex min-h-0 min-w-0 flex-1 flex-col px-basalt-space-lg pb-basalt-space-lg md:px-basalt-layout-sm md:pb-basalt-layout-sm">
 						<ContentIsland>
