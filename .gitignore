@@ -1,0 +1,42 @@
+# Dependencies & toolchains
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Build & test outputs
+dist/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+
+# Local runtime state, weights, audio, and databases (never commit)
+data/
+.kiwy/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.wav
+*.mp3
+*.pcm
+*.flac
+*.ogg
+*.m4a
+*.safetensors
+*.gguf
+*.onnx
+*.npz
+*.log
+*.pid
+
+# Local environment overrides
+.env
+.env.*
+!.env.example
+
+# OS & editor files
+.DS_Store
+Thumbs.db
