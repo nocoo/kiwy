@@ -97,7 +97,13 @@ export function weightStatusTone(status: WeightStatus): SemanticTone {
 }
 
 export function hasWeightUpdate(model: PublicModel): boolean {
-	return Boolean(model.latestRemoteRevision && model.latestRemoteRevision !== model.activeRevision)
+	const remote = model.latestRemoteRevision?.trim()
+	const active = model.activeRevision.trim()
+	if (!remote) return false
+	if (remote === active) return false
+	if (active.length >= 7 && remote.startsWith(active)) return false
+	if (remote.length >= 7 && active.startsWith(remote)) return false
+	return true
 }
 
 export function buildUpgradeAgentPrompt(model: PublicModel): string {

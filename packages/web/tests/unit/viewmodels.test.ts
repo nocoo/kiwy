@@ -266,6 +266,13 @@ describe('Web MVVM zero-DOM ViewModels', () => {
 
 		expect(hasWeightUpdate(sampleStt)).toBe(false)
 		expect(hasWeightUpdate({ ...sampleStt, latestRemoteRevision: 'rev1' })).toBe(false)
+		expect(
+			hasWeightUpdate({
+				...sampleStt,
+				activeRevision: 'e1f6c266',
+				latestRemoteRevision: 'e1f6c26699887766554433221100',
+			}),
+		).toBe(false)
 		const updatable: PublicModel = {
 			...sampleStt,
 			sourceRepo: 'mlx-community/whisper-large-v3-turbo',

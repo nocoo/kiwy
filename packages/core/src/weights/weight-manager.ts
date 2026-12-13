@@ -481,17 +481,23 @@ export class WeightManager {
 			throw new Error(`Weight asset not found: ${assetId}`)
 		}
 		const latest = await this.checkRemoteRevision(asset.sourceRepo)
+		const sameRev =
+			latest !== null &&
+			(latest === asset.activeRevision ||
+				(asset.activeRevision.length >= 7 && latest.startsWith(asset.activeRevision)) ||
+				(latest.length >= 7 && asset.activeRevision.startsWith(latest)))
+		const updateAvailable = latest !== null && !sameRev
 		const now = new Date().toISOString()
 		this.db.upsertWeightAsset({
 			...asset,
-			latestRemoteRevision: latest,
+			latestRemoteRevision: updateAvailable ? latest : null,
 			updatedAt: now,
 		})
 		return {
 			assetId,
 			activeRevision: asset.activeRevision,
 			latestRemoteRevision: latest,
-			updateAvailable: latest !== null && latest !== asset.activeRevision,
+			updateAvailable,
 		}
 	}
 
