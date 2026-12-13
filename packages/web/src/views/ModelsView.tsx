@@ -238,6 +238,7 @@ export function ModelsView({
 						<Table density="compact">
 							<TableHeader>
 								<TableRow>
+									<TableHead className="w-24">Type</TableHead>
 									<TableHead>Model</TableHead>
 									<TableHead>Weight</TableHead>
 									<TableHead>Runtime</TableHead>
@@ -250,11 +251,13 @@ export function ModelsView({
 										model.runtimeStatus === 'ready' || model.runtimeStatus === 'busy'
 									return (
 										<TableRow key={model.id}>
+											<TableCell className="align-middle whitespace-nowrap">
+												<TaskTag task={model.task} />
+											</TableCell>
 											<TableCell className="align-middle">
 												<div className="flex min-w-0 flex-col gap-1.5">
 													<div className="flex flex-wrap items-center gap-1.5">
 														<span className="font-medium">{model.displayName}</span>
-														<TaskTag task={model.task} />
 													</div>
 													<div className="flex flex-wrap items-center gap-1.5 text-basalt-xs text-basalt-muted-foreground">
 														<span className="font-mono">{model.id}</span>
