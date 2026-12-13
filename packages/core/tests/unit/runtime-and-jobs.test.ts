@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createSyntheticWav } from '../../src/audio/wav.ts'
@@ -267,6 +267,10 @@ describe('RuntimeManager and JobManager', () => {
 		)
 		expect(chunks.length).toBeGreaterThanOrEqual(2)
 		expect(splitLongformText('   ')).toEqual([])
+		expect(splitLongformText('abcdefghijklmnopqrstuvwxyz', 20)).toEqual([
+			'abcdefghijklmnopqrst',
+			'uvwxyz',
+		])
 
 		let synthCount = 0
 		const jobManager = new JobManager(paths, db, {
@@ -306,7 +310,22 @@ describe('RuntimeManager and JobManager', () => {
 		const wavArtifact = jobManager.getArtifactBytes(submitted.id, 'master.wav')
 		expect(wavArtifact.contentType).toBe('audio/wav')
 		expect(wavArtifact.bytes.byteLength).toBeGreaterThan(44)
+		expect(jobManager.getArtifactBytes(submitted.id, 'verify.json').contentType).toBe(
+			'application/json',
+		)
+		expect(jobManager.getArtifactBytes(submitted.id, 'source.txt').contentType).toBe(
+			'text/plain; charset=utf-8',
+		)
+		expect(() => jobManager.getArtifactBytes('no-such-job', 'master.wav')).toThrow('Job not found')
+		expect(() => jobManager.getArtifactBytes(submitted.id, 'missing.wav')).toThrow(
+			'Artifact not found',
+		)
 		expect(() => jobManager.getArtifactBytes(submitted.id, '../secret')).toThrow('Invalid artifact')
+		expect(() => jobManager.submitLongformTts({ modelId: 'fish-drama-3', text: '   ' })).toThrow(
+			'cannot be empty',
+		)
+		expect(() => jobManager.cancelJob('no-such-job')).toThrow('Job not found')
+		expect(() => jobManager.resumeJob('no-such-job')).toThrow('Job not found')
 
 		// Resume should reuse existing segment WAV checkpoints without re-synthesizing
 		const beforeResumeSynthCount = synthCount
@@ -315,9 +334,24 @@ describe('RuntimeManager and JobManager', () => {
 		expect(resumed?.status).toBe('completed')
 		expect(synthCount).toBe(beforeResumeSynthCount)
 
-		// Cancel already-completed returns unchanged; cancelling a pending job marks cancelled
+		// Cancel already-completed returns unchanged; cancelling an in-flight job marks cancelled
 		const cancelled = jobManager.cancelJob(submitted.id)
 		expect(cancelled.status).toBe('completed')
-		expect(jobManager.listJobs().length).toBe(1)
+
+		const slowJob = jobManager.submitLongformTts({
+			modelId: 'fish-drama-3',
+			text: '第一段。第二段。',
+			maxChunkChars: 4,
+		})
+		const cancelledInFlight = jobManager.cancelJob(slowJob.id)
+		expect(cancelledInFlight.status).toBe('cancelled')
+		await jobManager.waitForJob(slowJob.id)
+
+		// Missing plan.json marks resumed job failed
+		unlinkSync(join(paths.jobsDir, slowJob.id, 'plan.json'))
+		jobManager.resumeJob(slowJob.id)
+		const failedJob = await jobManager.waitForJob(slowJob.id)
+		expect(failedJob?.status).toBe('failed')
+		expect(jobManager.listJobs().length).toBe(2)
 	})
 })

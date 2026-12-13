@@ -55,7 +55,7 @@ test.describe('Kiwy Playground, Voices, and Longform Jobs', () => {
 		await expect(page.getByRole('heading', { name: 'Longform Jobs & Usage Audit' })).toBeVisible()
 
 		await page.getByRole('button', { name: 'Submit Longform Job' }).click()
-		await expect(page.getByText(/Submitted longform job/)).toBeVisible()
+		await expect(page.getByText(/Submitted longform job job-/)).toBeVisible()
 
 		// Refresh until job finishes (mock workers finish in milliseconds)
 		await page.waitForTimeout(300)

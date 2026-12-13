@@ -221,6 +221,76 @@ export function concatPcm16Wavs(wavBuffers: readonly Uint8Array[], gapMs = 0): U
 	return out
 }
 
+export function transcodePcm16(
+	wavBytes: Uint8Array,
+	format: 'wav' | 'pcm',
+	targetSampleRate: number,
+): Uint8Array {
+	if (!Number.isFinite(targetSampleRate) || targetSampleRate <= 0) {
+		throw new Error(`Invalid target sample rate: ${targetSampleRate}`)
+	}
+	const info = parseWavBuffer(wavBytes)
+	if (info.bitsPerSample !== 16) {
+		throw new Error(`transcodePcm16 requires 16-bit PCM, got ${info.bitsPerSample}-bit`)
+	}
+	const bytesPerFrame = info.channels * 2
+	const inFrames = Math.floor(info.dataSize / bytesPerFrame)
+	const view = new DataView(wavBytes.buffer, wavBytes.byteOffset, wavBytes.byteLength)
+
+	const mono = new Int16Array(inFrames)
+	for (let i = 0; i < inFrames; i += 1) {
+		const base = info.dataOffset + i * bytesPerFrame
+		let sum = 0
+		for (let ch = 0; ch < info.channels; ch += 1) {
+			sum += view.getInt16(base + ch * 2, true)
+		}
+		mono[i] = Math.round(sum / info.channels)
+	}
+
+	let resampled = mono
+	if (targetSampleRate !== info.sampleRate && inFrames > 0) {
+		const outFrames = Math.max(1, Math.round((inFrames * targetSampleRate) / info.sampleRate))
+		resampled = new Int16Array(outFrames)
+		for (let i = 0; i < outFrames; i += 1) {
+			const srcPos = (i * info.sampleRate) / targetSampleRate
+			const lo = Math.min(inFrames - 1, Math.floor(srcPos))
+			const hi = Math.min(inFrames - 1, lo + 1)
+			const frac = srcPos - lo
+			const loVal = mono[lo] ?? 0
+			const hiVal = mono[hi] ?? 0
+			resampled[i] = Math.round(loVal * (1 - frac) + hiVal * frac)
+		}
+	}
+
+	const pcmBytes = new Uint8Array(resampled.length * 2)
+	const pcmView = new DataView(pcmBytes.buffer)
+	for (let i = 0; i < resampled.length; i += 1) {
+		pcmView.setInt16(i * 2, resampled[i] ?? 0, true)
+	}
+
+	if (format === 'pcm') {
+		return pcmBytes
+	}
+
+	const out = new Uint8Array(44 + pcmBytes.byteLength)
+	const outView = new DataView(out.buffer)
+	writeAscii(out, 0, 'RIFF')
+	outView.setUint32(4, 36 + pcmBytes.byteLength, true)
+	writeAscii(out, 8, 'WAVE')
+	writeAscii(out, 12, 'fmt ')
+	outView.setUint32(16, 16, true)
+	outView.setUint16(20, 1, true)
+	outView.setUint16(22, 1, true)
+	outView.setUint32(24, targetSampleRate, true)
+	outView.setUint32(28, targetSampleRate * 2, true)
+	outView.setUint16(32, 2, true)
+	outView.setUint16(34, 16, true)
+	writeAscii(out, 36, 'data')
+	outView.setUint32(40, pcmBytes.byteLength, true)
+	out.set(pcmBytes, 44)
+	return out
+}
+
 function readAscii(bytes: Uint8Array, start: number, length: number): string {
 	let out = ''
 	for (let i = 0; i < length; i += 1) {

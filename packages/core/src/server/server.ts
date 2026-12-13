@@ -12,7 +12,7 @@ import type {
 	TtsCapabilities,
 } from '@kiwy/shared'
 import { isValidLogicalId } from '@kiwy/shared'
-import { createSyntheticWav, parseWavBuffer } from '../audio/wav.ts'
+import { createSyntheticWav, parseWavBuffer, transcodePcm16 } from '../audio/wav.ts'
 import { seedMockCatalog } from '../catalog.ts'
 import { KiwyDatabase, type ModelRow, toPublicWeightAsset } from '../db/database.ts'
 import { DriverRegistry } from '../drivers/registry.ts'
@@ -813,11 +813,15 @@ export class KiwyApp {
 				})
 			}
 			const msg = error instanceof Error ? error.message : String(error)
-			const status = msg.includes('not found')
-				? 404
-				: msg.includes('Invalid') || msg.includes('cannot') || msg.includes('already')
-					? 400
-					: 500
+			const isMissingExecutable =
+				(error as NodeJS.ErrnoException | null)?.code === 'ENOENT' ||
+				msg.includes('Executable not found')
+			const status =
+				!isMissingExecutable && msg.includes('not found')
+					? 404
+					: msg.includes('Invalid') || msg.includes('cannot') || msg.includes('already')
+						? 400
+						: 500
 			return this.errorResponse(status, 'request_failed', msg)
 		}
 	}
@@ -1295,10 +1299,11 @@ function serveRangeBytes(req: Request, bytes: Uint8Array, contentType: string): 
 	})
 }
 
-function defaultTranscodeAudio(
+export function defaultTranscodeAudio(
 	wavBytes: Uint8Array,
 	format: 'wav' | 'mp3' | 'pcm',
 	sampleRate: number,
+	execFn: typeof execFileSync = execFileSync,
 ): Uint8Array {
 	const args = [
 		'-hide_banner',
@@ -1318,11 +1323,23 @@ function defaultTranscodeAudio(
 	} else {
 		args.push('-f', 'wav', 'pipe:1')
 	}
-	const out = execFileSync('ffmpeg', args, {
-		input: Buffer.from(wavBytes),
-		maxBuffer: 64 * 1024 * 1024,
-	})
-	return new Uint8Array(out)
+	try {
+		const out = execFn('ffmpeg', args, {
+			input: Buffer.from(wavBytes),
+			maxBuffer: 64 * 1024 * 1024,
+		})
+		return new Uint8Array(out)
+	} catch (error) {
+		const msg = error instanceof Error ? error.message : String(error)
+		const code = (error as NodeJS.ErrnoException | null)?.code
+		if (code === 'ENOENT' || msg.includes('Executable not found')) {
+			if (format === 'pcm' || format === 'wav') {
+				return transcodePcm16(wavBytes, format, sampleRate)
+			}
+			throw new Error('Audio transcoding to mp3 requires ffmpeg in PATH')
+		}
+		throw error
+	}
 }
 
 function contentTypeForExt(ext: string): string {

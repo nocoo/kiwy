@@ -302,6 +302,7 @@ describe('Drivers, capability helpers, and host memory parsers', () => {
 		expect(live.totalMemBytes).toBeGreaterThan(0)
 		expect(live.availableMemBytes).toBeGreaterThan(0)
 		expect(readHostMemorySnapshot('linux').totalMemBytes).toBeGreaterThan(0)
+		expect(readHostMemorySnapshot('darwin').availableMemBytes).toBeGreaterThan(0)
 		expect(
 			readHostMemorySnapshot('darwin', () => {
 				throw new Error('vm_stat missing')

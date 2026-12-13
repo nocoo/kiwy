@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test'
-import { concatPcm16Wavs, createSyntheticWav, parseWavBuffer } from '../../src/audio/wav.ts'
+import {
+	concatPcm16Wavs,
+	createSyntheticWav,
+	parseWavBuffer,
+	transcodePcm16,
+} from '../../src/audio/wav.ts'
 
 describe('WAV RIFF parser and generator', () => {
 	test('parses standard PCM16 WAV and WAV with extra JUNK chunk before data', () => {
@@ -61,5 +66,20 @@ describe('WAV RIFF parser and generator', () => {
 		noFmt.set(valid.subarray(0, 12), 0)
 		noFmt.set(Buffer.from('data'), 12)
 		expect(() => parseWavBuffer(noFmt)).toThrow('missing fmt chunk')
+	})
+
+	test('transcodes PCM16 WAV to raw PCM and resampled mono WAV', () => {
+		const stereo44k = createSyntheticWav({ durationMs: 100, sampleRate: 44100, channels: 2 })
+		const pcm16k = transcodePcm16(stereo44k, 'pcm', 16000)
+		expect(pcm16k.byteLength % 2).toBe(0)
+		expect(pcm16k.byteLength).toBeGreaterThan(2800)
+
+		const wav24k = transcodePcm16(stereo44k, 'wav', 24000)
+		const info24k = parseWavBuffer(wav24k)
+		expect(info24k.sampleRate).toBe(24000)
+		expect(info24k.channels).toBe(1)
+		expect(info24k.durationMs).toBe(100)
+
+		expect(() => transcodePcm16(stereo44k, 'pcm', 0)).toThrow('Invalid target sample rate')
 	})
 })
