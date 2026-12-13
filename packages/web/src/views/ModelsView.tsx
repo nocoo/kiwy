@@ -77,7 +77,7 @@ function IconAction({
 					loading={loading}
 					onClick={onClick}
 				>
-					{children}
+					{loading ? null : children}
 				</Button>
 			</TooltipTrigger>
 			<TooltipContent>{label}</TooltipContent>

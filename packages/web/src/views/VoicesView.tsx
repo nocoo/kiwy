@@ -180,13 +180,15 @@ export function VoicesView({
 											Verify
 										</Button>
 										<Button
-											size="sm"
+											size="icon-sm"
 											variant="ghost"
 											loading={busyId === `delete:${voice.id}`}
 											onClick={() => void onDeleteVoice(voice.id)}
 											aria-label={`Delete voice ${voice.id}`}
 										>
-											<Trash2 className="size-3.5 text-basalt-danger" />
+											{busyId === `delete:${voice.id}` ? null : (
+												<Trash2 className="size-3.5 text-basalt-danger" />
+											)}
 										</Button>
 									</div>
 								</div>
