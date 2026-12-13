@@ -213,7 +213,7 @@ CREATE TABLE models (
   vendor TEXT NOT NULL,               -- 'openai' | 'qwen' | 'cohere' | 'fish'
   runtime_id TEXT NOT NULL REFERENCES runtimes(id) ON DELETE RESTRICT,
   weight_asset_id TEXT NOT NULL REFERENCES weight_assets(id) ON DELETE RESTRICT,
-  upstream_model_key TEXT NOT NULL,   -- 传给内部 Worker 的模型键
+  upstream_model_ref TEXT NOT NULL,   -- 传给内部 Worker 的模型标识引用
   capabilities_json TEXT NOT NULL,    -- 强类型 SttCapabilities | TtsCapabilities
   defaults_json TEXT NOT NULL DEFAULT '{}',
   enabled INTEGER NOT NULL DEFAULT 1,
