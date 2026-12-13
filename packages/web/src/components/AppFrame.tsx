@@ -127,7 +127,6 @@ export function AppFrame({
 				<AppMain>
 					<AppHeader
 						breadcrumbs={[{ label: 'Kiwy' }, { label: meta.label }]}
-						title={meta.title}
 						actions={<ThemeToggle />}
 					/>
 					<div className="flex min-h-0 min-w-0 flex-1 flex-col px-basalt-space-lg pb-basalt-space-lg md:px-basalt-layout-sm md:pb-basalt-layout-sm">

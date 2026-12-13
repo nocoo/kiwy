@@ -1,0 +1,52 @@
+import { expect, test } from '@playwright/test'
+
+test.describe('Kiwy Overview & Models Dashboard', () => {
+	test('loads overview with synced version, storage KPIs, and GC action without console errors', async ({
+		page,
+	}) => {
+		const errors: string[] = []
+		page.on('console', (msg) => {
+			if (msg.type() === 'error') errors.push(msg.text())
+		})
+		page.on('pageerror', (err) => errors.push(err.message))
+
+		const liveRes = await page.request.get('/api/live')
+		expect(liveRes.ok()).toBe(true)
+		const live = (await liveRes.json()) as { version: string; mockWorkers: boolean }
+
+		await page.goto('/')
+		await expect(page.getByRole('heading', { name: 'Overview & Storage' })).toBeVisible()
+		await expect(page.getByText(`v${live.version}`)).toBeVisible()
+		await expect(page.getByText('Managed Storage')).toBeVisible()
+		await expect(page.getByText('Disk Breakdown (Deduplicated)')).toBeVisible()
+
+		await page.getByRole('button', { name: /Run GC/ }).click()
+		await expect(page.getByText(/GC reclaimed/)).toBeVisible()
+		expect(errors).toEqual([])
+	})
+
+	test('navigates to Models & Weights, runs smoke and verify, and previews safe deletion', async ({
+		page,
+	}) => {
+		const errors: string[] = []
+		page.on('pageerror', (err) => errors.push(err.message))
+
+		await page.goto('/models')
+		await expect(page.getByRole('heading', { name: 'Models, Weights & Runtimes' })).toBeVisible()
+		await expect(page.getByText('Whisper Large v3 Turbo')).toBeVisible()
+		await expect(page.getByText('Fish Audio Drama 3')).toBeVisible()
+		await expect(page.getByText('44.1 kHz Native')).toBeVisible()
+
+		await page.getByRole('button', { name: 'Smoke' }).first().click()
+		await expect(page.getByText(/smoke succeeded/)).toBeVisible()
+
+		await page.getByRole('button', { name: 'Verify whisper-large-v3-turbo' }).click()
+		await expect(page.getByText(/verified intact/)).toBeVisible()
+
+		// Open safe deletion confirmation dialog and cancel without deleting
+		await page.getByRole('button', { name: 'Delete cohere-transcribe-2.0' }).click()
+		await expect(page.getByText(/Delete weight asset mock-cohere-transcribe/)).toBeVisible()
+		await page.getByRole('button', { name: 'Cancel' }).click()
+		expect(errors).toEqual([])
+	})
+})
