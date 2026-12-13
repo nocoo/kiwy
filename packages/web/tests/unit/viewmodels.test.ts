@@ -257,7 +257,7 @@ describe('Web MVVM zero-DOM ViewModels', () => {
 		expect(runtimeStatusTone('busy')).toBe('warning')
 		expect(runtimeStatusTone('starting')).toBe('warning')
 		expect(runtimeStatusTone('error')).toBe('danger')
-		expect(runtimeStatusTone('stopped')).toBe('neutral')
+		expect(runtimeStatusTone('stopped')).toBe('danger')
 		expect(weightStatusTone('installed')).toBe('success')
 		expect(weightStatusTone('upgrading')).toBe('warning')
 		expect(weightStatusTone('corrupted')).toBe('danger')

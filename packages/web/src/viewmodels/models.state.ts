@@ -77,10 +77,9 @@ export function runtimeStatusTone(status: RuntimeStatus): SemanticTone {
 		case 'starting':
 		case 'unloading':
 			return 'warning'
+		case 'stopped':
 		case 'error':
 			return 'danger'
-		default:
-			return 'neutral'
 	}
 }
 
