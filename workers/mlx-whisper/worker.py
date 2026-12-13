@@ -1,0 +1,182 @@
+from __future__ import annotations
+
+import argparse
+import asyncio
+import gc
+import os
+import tempfile
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+AUTO_LANGUAGES = {"", "auto", "multi", "zh-en", "en-zh", "none"}
+
+
+def normalize_whisper_language(language: str | None) -> str | None:
+    if not language:
+        return None
+    cleaned = language.strip().lower()
+    if cleaned in AUTO_LANGUAGES:
+        return None
+    return cleaned.split("-")[0] or None
+
+
+def extract_word_timings(raw_result: dict[str, Any]) -> list[dict[str, Any]]:
+    words: list[dict[str, Any]] = []
+    for segment in raw_result.get("segments", []) or []:
+        for w in segment.get("words", []) or []:
+            token = str(w.get("word", "")).strip()
+            if not token:
+                continue
+            words.append(
+                {
+                    "word": token,
+                    "start": round(float(w.get("start", 0.0)), 3),
+                    "end": round(float(w.get("end", 0.0)), 3),
+                }
+            )
+    return words
+
+
+def clear_mlx_cache() -> None:
+    gc.collect()
+    try:
+        import mlx.core as mx  # type: ignore[import-not-found]
+
+        if hasattr(mx, "clear_cache"):
+            mx.clear_cache()
+        elif hasattr(mx, "metal") and hasattr(mx.metal, "clear_cache"):
+            mx.metal.clear_cache()
+    except Exception:
+        pass
+
+
+@dataclass
+class WorkerState:
+    weight_dir: str
+    model_id: str
+    loaded: bool = False
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    def health_payload(self) -> dict[str, Any]:
+        return {
+            "status": "ok",
+            "driver": "mlx-whisper",
+            "loadedModels": [self.model_id] if self.loaded else [],
+            "vramMb": 1800.0 if self.loaded else 0.0,
+        }
+
+    def unload(self) -> None:
+        self.loaded = False
+        clear_mlx_cache()
+
+
+def transcribe_file(
+    state: WorkerState,
+    audio_path: str,
+    *,
+    language: str | None = None,
+    prompt: str | None = None,
+    word_timestamps: bool = True,
+    backend_fn: Any = None,
+) -> tuple[dict[str, Any], float]:
+    fn = backend_fn
+    if fn is None:
+        import mlx_whisper  # type: ignore[import-not-found]
+
+        fn = mlx_whisper.transcribe
+
+    kwargs: dict[str, Any] = {
+        "path_or_hf_repo": state.weight_dir,
+        "word_timestamps": word_timestamps,
+    }
+    norm_lang = normalize_whisper_language(language)
+    if norm_lang:
+        kwargs["language"] = norm_lang
+    if prompt and prompt.strip():
+        kwargs["initial_prompt"] = prompt.strip()
+
+    started = time.perf_counter()
+    raw = fn(audio_path, **kwargs)
+    decode_ms = (time.perf_counter() - started) * 1000.0
+    state.loaded = True
+
+    words = extract_word_timings(raw) if word_timestamps else []
+    segments = raw.get("segments", []) or []
+    duration = float(segments[-1].get("end", 0.0)) if segments else 0.0
+    payload = {
+        "task": "transcribe",
+        "language": str(raw.get("language") or norm_lang or "auto"),
+        "duration": round(duration, 3),
+        "text": str(raw.get("text") or "").strip(),
+        "words": words,
+    }
+    return payload, decode_ms
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Kiwy standardized MLX Whisper worker")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, required=True)
+    parser.add_argument("--weight-dir", required=True)
+    parser.add_argument("--model-id", required=True)
+    return parser
+
+
+def create_app(state: WorkerState) -> Any:
+    from fastapi import FastAPI, File, Form, UploadFile
+    from fastapi.responses import JSONResponse
+
+    app = FastAPI(title="kiwy-mlx-whisper")
+
+    @app.get("/health")
+    async def health() -> dict[str, Any]:
+        return state.health_payload()
+
+    @app.post("/internal/unload")
+    async def unload() -> dict[str, Any]:
+        async with state.lock:
+            state.unload()
+        return {"status": "unloaded"}
+
+    @app.post("/v1/audio/transcriptions")
+    async def transcriptions(
+        file: UploadFile = File(...),
+        language: str | None = Form(default=None),
+        prompt: str | None = Form(default=None),
+    ) -> JSONResponse:
+        suffix = Path(file.filename or "audio.wav").suffix or ".wav"
+        data = await file.read()
+        tmp_path = ""
+        try:
+            with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+                tmp.write(data)
+                tmp_path = tmp.name
+            async with state.lock:
+                payload, decode_ms = await asyncio.to_thread(
+                    transcribe_file,
+                    state,
+                    tmp_path,
+                    language=language,
+                    prompt=prompt,
+                    word_timestamps=True,
+                )
+            return JSONResponse(payload, headers={"X-Decode-Ms": f"{decode_ms:.2f}"})
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+
+    return app
+
+
+def main() -> None:
+    args = build_arg_parser().parse_args()
+    import uvicorn  # type: ignore[import-not-found]
+
+    state = WorkerState(weight_dir=args.weight_dir, model_id=args.model_id)
+    uvicorn.run(create_app(state), host=args.host, port=args.port, log_level="info")
+
+
+if __name__ == "__main__":
+    main()
