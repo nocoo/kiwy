@@ -1,0 +1,25 @@
+{
+	"name": "@kiwy/web",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"dev": "vite",
+		"build": "vite build"
+	},
+	"dependencies": {
+		"@nocoo/basalt": "3.6.3",
+		"@kiwy/shared": "workspace:*",
+		"react": "19.3.1",
+		"react-dom": "19.3.1",
+		"recharts": "3.11.3"
+	},
+	"devDependencies": {
+		"@tailwindcss/vite": "4.3.5",
+		"@types/react": "19.3.3",
+		"@types/react-dom": "19.3.0",
+		"@vitejs/plugin-react": "6.3.0",
+		"tailwindcss": "4.3.5",
+		"vite": "8.4.0"
+	}
+}

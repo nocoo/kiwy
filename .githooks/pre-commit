@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo="$(git rev-parse --show-toplevel)"
+cd "$repo"
+
+for tool in bun gitleaks actionlint python3; do
+	if ! command -v "$tool" >/dev/null 2>&1; then
+		echo "pre-commit: '$tool' is required on PATH; install it instead of bypassing the gate" >&2
+		exit 1
+	fi
+done
+
+echo "pre-commit: whitespace & conflict-marker check"
+git diff --cached --check
+
+echo "pre-commit: exporting staged index snapshot"
+snap="$(mktemp -d "${TMPDIR:-/tmp}/kiwy-precommit.XXXXXX")"
+cleanup() {
+	rm -rf "$snap"
+}
+trap cleanup EXIT INT TERM
+
+git checkout-index --all --force --prefix="$snap/"
+bash "$repo/scripts/link-workspace-deps.sh" "$repo" "$snap"
+
+(
+	cd "$snap"
+	echo "pre-commit: S2 Lint (Biome 0-warning)"
+	bun run lint
+
+	if [ -d "$snap/workers/tests" ]; then
+		echo "pre-commit: S2 Lint (Python)"
+		bun run lint:python
+	fi
+
+	echo "pre-commit: S1 Types (tsc --noEmit)"
+	bun run typecheck
+
+	workflow_files=()
+	for wf in .github/workflows/*.yml .github/workflows/*.yaml; do
+		[ -e "$wf" ] && workflow_files+=("$wf")
+	done
+	if [ "${#workflow_files[@]}" -gt 0 ]; then
+		echo "pre-commit: S3 Workflow (actionlint)"
+		actionlint -shellcheck= -pyflakes= "${workflow_files[@]}"
+	fi
+
+	echo "pre-commit: L1 Unit + 90/85 coverage"
+	bun run test:unit
+
+	if [ -d "$snap/workers/tests" ]; then
+		echo "pre-commit: L1 Unit (Workers)"
+		bun run test:workers
+	fi
+)
+
+echo "pre-commit: G1 Secrets (gitleaks staged)"
+gitleaks git --staged --no-banner --redact --log-level error

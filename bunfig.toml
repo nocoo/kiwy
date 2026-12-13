@@ -1,0 +1,23 @@
+[test]
+coverageSkipTestFiles = true
+coverageReporter = ["text", "lcov"]
+coverageThreshold = { lines = 0.90, functions = 0.85 }
+coveragePathIgnorePatterns = [
+	"**/node_modules/**",
+	"**/*.d.ts",
+	"**/*.test.ts",
+	"tests/**",
+	"scripts/**",
+	# Pure TypeScript type declarations and barrel entrypoints
+	"packages/shared/src/index.ts",
+	"packages/core/src/index.ts",
+	"packages/web/src/index.ts",
+	# CLI argv entrypoint glue exercised by L3 integration and P1 package smoke
+	"packages/core/src/cli/index.ts",
+	# Deterministic mock worker driver used for offline L1/L3/L4 testing
+	"packages/core/src/drivers/mock.ts",
+	# Pure React presentation views and components verified in L4 Playwright E2E
+	"packages/web/src/**/*.tsx",
+	# Thin browser fetch/audio wrappers verified in L4 Playwright E2E
+	"packages/web/src/services/**",
+]

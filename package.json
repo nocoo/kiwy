@@ -1,0 +1,33 @@
+{
+	"name": "kiwy",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"packageManager": "bun@1.4.0",
+	"workspaces": ["packages/*"],
+	"scripts": {
+		"kiwy": "bun run packages/core/src/cli/index.ts",
+		"hooks:install": "git config core.hooksPath .githooks",
+		"typecheck": "tsc --noEmit",
+		"lint": "biome check --error-on-warnings .",
+		"lint:python": "python3 -m py_compile workers/mlx-whisper/worker.py workers/mlx-audio-stt/worker.py workers/fish-drama/worker.py workers/mlx-audio-tts/worker.py workers/tests/test_workers.py",
+		"format": "biome check --write .",
+		"check": "biome check --error-on-warnings . && tsc --noEmit",
+		"dev": "bun run scripts/dev.ts",
+		"dev:daemon": "bun --watch packages/core/src/cli/index.ts serve --port 37070",
+		"dev:web": "bun run --cwd packages/web dev",
+		"build": "bun run --cwd packages/web build",
+		"test:unit": "bun test packages/core/tests/unit packages/web/tests/unit packages/shared/tests/unit --coverage",
+		"test:workers": "python3 -m unittest discover -s workers/tests -v",
+		"test:integration": "bun test packages/core/tests/integration",
+		"test:e2e": "bunx playwright test",
+		"test:package": "bun run scripts/verify-package.ts",
+		"release": "bun run scripts/release.ts"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "1.9.4",
+		"@playwright/test": "1.65.1",
+		"@types/bun": "^1.2.4",
+		"typescript": "^5.8.2"
+	}
+}

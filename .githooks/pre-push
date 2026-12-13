@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo="$(git rev-parse --show-toplevel)"
+cd "$repo"
+
+for tool in bun gitleaks osv-scanner python3; do
+	if ! command -v "$tool" >/dev/null 2>&1; then
+		echo "pre-push: '$tool' is required on PATH; install it instead of bypassing the gate" >&2
+		exit 1
+	fi
+done
+
+ZERO_OID="0000000000000000000000000000000000000000"
+checked_oids="|"
+ACTIVE_TREE=""
+
+cleanup() {
+	if [ -n "$ACTIVE_TREE" ]; then
+		git worktree remove --force "$ACTIVE_TREE" >/dev/null 2>&1 || rm -rf "$ACTIVE_TREE"
+		ACTIVE_TREE=""
+	fi
+}
+trap cleanup EXIT INT TERM
+
+verify_oid() {
+	local local_ref="$1"
+	local local_oid="$2"
+	local remote_oid="$3"
+
+	case "$checked_oids" in
+		*"|$local_oid|"*) return 0 ;;
+	esac
+	checked_oids="${checked_oids}${local_oid}|"
+
+	echo "pre-push: verifying $local_ref ($local_oid)"
+
+	local log_opts=""
+	if [ "$remote_oid" != "$ZERO_OID" ] && git cat-file -e "${remote_oid}^{commit}" 2>/dev/null; then
+		log_opts="${remote_oid}..${local_oid}"
+	elif base="$(git merge-base "$local_oid" origin/main 2>/dev/null || true)" && [ -n "$base" ] && [ "$base" != "$local_oid" ]; then
+		log_opts="${base}..${local_oid}"
+	else
+		log_opts="-n 1 ${local_oid}"
+	fi
+
+	if [ -n "$(git rev-list "$log_opts" 2>/dev/null)" ]; then
+		echo "pre-push: G1 Secrets ($log_opts)"
+		gitleaks git --no-banner --redact --log-level error --log-opts="$log_opts"
+	else
+		echo "pre-push: G1 Secrets (no new commits in range $log_opts)"
+	fi
+
+	local tree
+	tree="$(mktemp -d "${TMPDIR:-/tmp}/kiwy-prepush.XXXXXX")"
+	ACTIVE_TREE="$tree"
+
+	git worktree add --detach "$tree" "$local_oid" >/dev/null
+	bash "$tree/scripts/link-workspace-deps.sh" "$repo" "$tree"
+
+	(
+		cd "$tree"
+		echo "pre-push: G2 Dependencies (osv-scanner)"
+		osv-scanner scan --config="$tree/osv-scanner.toml" --lockfile="$tree/bun.lock"
+
+		echo "pre-push: B1 Build"
+		bun run build
+
+		echo "pre-push: L3 Integration"
+		bun run test:integration
+
+		echo "pre-push: P1 Package"
+		bun run test:package
+
+		echo "pre-push: L4 E2E (isolated port 27070)"
+		KIWY_E2E_PORT=27070 bun run test:e2e
+	)
+
+	git worktree remove --force "$tree" >/dev/null 2>&1 || rm -rf "$tree"
+	ACTIVE_TREE=""
+}
+
+while read -r local_ref local_oid _remote_ref remote_oid; do
+	[ -n "${local_oid:-}" ] || continue
+	if [ "$local_oid" = "$ZERO_OID" ]; then
+		echo "pre-push: skipping ref deletion for $local_ref"
+		continue
+	fi
+	verify_oid "$local_ref" "$local_oid" "${remote_oid:-$ZERO_OID}"
+done

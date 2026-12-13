@@ -1,0 +1,280 @@
+export type ModelTask = 'stt' | 'tts' | 'diarization' | 'audio_decision'
+
+export type DriverKind = 'mlx-whisper' | 'mlx-audio-stt' | 'fish-drama' | 'mlx-audio-tts' | 'mock'
+
+export type RuntimeResidency = 'pinned' | 'ondemand' | 'exclusive'
+
+export type RuntimeStatus = 'stopped' | 'starting' | 'ready' | 'busy' | 'unloading' | 'error'
+
+export type WeightStatus = 'installed' | 'downloading' | 'upgrading' | 'corrupted' | 'deleting'
+
+export type WeightSourceKind = 'huggingface' | 'local_import'
+
+export type JobStatus =
+	| 'queued'
+	| 'planning'
+	| 'running'
+	| 'postprocessing'
+	| 'verifying'
+	| 'completed'
+	| 'failed'
+	| 'cancelled'
+
+export interface SttCapabilities {
+	task: 'stt'
+	batch: boolean
+	streaming: boolean
+	partials: boolean
+	wordTimestamps: boolean
+	diarization: boolean
+	hotwords: {
+		supported: boolean
+		mechanism?: 'initial_prompt' | 'system_prompt' | 'prompt'
+		maxTokens?: number
+	}
+	autoLanguage: boolean
+	languages: string[]
+}
+
+export interface TtsCapabilities {
+	task: 'tts'
+	sync: boolean
+	streaming: boolean
+	asyncJob: boolean
+	voiceCloning: boolean
+	presetVoices: boolean
+	multiSpeaker: boolean
+	instruct: boolean
+	nativeSampleRate: number
+	maxSyncTokens?: number
+	supportedFormats: Array<'wav' | 'mp3' | 'pcm'>
+}
+
+export type ModelCapabilities = SttCapabilities | TtsCapabilities
+
+export interface PublicWeightAsset {
+	id: string
+	displayName: string
+	sourceKind: WeightSourceKind
+	sourceRepo: string
+	activeRevision: string
+	latestRemoteRevision: string | null
+	quantization: string | null
+	license: string
+	sizeBytes: number
+	fileCount: number
+	manifestSha256: string | null
+	status: WeightStatus
+	installedAt: string
+	verifiedAt: string | null
+	updatedAt: string
+}
+
+export interface PublicRuntime {
+	id: string
+	displayName: string
+	driver: DriverKind
+	kind: 'stt' | 'tts' | 'both'
+	host: string
+	port: number
+	residency: RuntimeResidency
+	idleUnloadSec: number
+	estResidentMb: number
+	estPeakMb: number
+	enabled: boolean
+	status: RuntimeStatus
+	pid: number | null
+	vramMb: number
+	lastUsedAt: string | null
+	loadedModels: string[]
+	lastError: string | null
+}
+
+export interface ModelUsageRollup {
+	modelId: string
+	totalCalls: number
+	okCalls: number
+	errorCalls: number
+	totalAudioDurationMs: number
+	avgDecodeMs: number | null
+	avgRtfx: number | null
+	lastUsedAt: string | null
+	callsLast30Days: number
+}
+
+export interface PublicModel {
+	id: string
+	displayName: string
+	task: ModelTask
+	family: string
+	vendor: string
+	runtimeId: string
+	weightAssetId: string
+	upstreamModelKey: string
+	capabilities: ModelCapabilities
+	defaults: Record<string, unknown>
+	enabled: boolean
+	aliases: string[]
+	runtimeStatus: RuntimeStatus
+	sizeBytes: number
+	license: string
+	quantization: string | null
+	activeRevision: string
+	latestRemoteRevision: string | null
+	usage: ModelUsageRollup
+}
+
+export interface ModelAlias {
+	alias: string
+	targetModelId: string
+	description: string
+	updatedAt: string
+}
+
+export interface PublicVoiceProfile {
+	id: string
+	displayName: string
+	language: string
+	gender: 'male' | 'female' | 'neutral' | 'unknown'
+	audioSha256: string
+	sampleRate: number
+	channels: number
+	durationMs: number
+	sizeBytes: number
+	referenceText: string
+	transcriptVerified: boolean
+	consentNote: string
+	compatibleFamilies: string[]
+	createdAt: string
+	updatedAt: string
+}
+
+export interface UsageEvent {
+	id: string
+	requestId: string
+	task: 'stt' | 'tts' | 'job_tts'
+	modelId: string
+	aliasUsed: string | null
+	runtimeId: string
+	caller: string
+	voiceId: string | null
+	status: 'ok' | 'error' | 'cancelled'
+	httpStatus: number
+	audioDurationMs: number | null
+	inputChars: number | null
+	outputChars: number | null
+	outputBytes: number | null
+	queueMs: number
+	decodeMs: number | null
+	totalMs: number
+	rtfx: number | null
+	warnings: string[]
+	errorMessage: string | null
+	createdAt: string
+}
+
+export interface UsageSummaryResponse {
+	totalCalls: number
+	callsLast30Days: number
+	totalAudioDurationMs: number
+	byModel: ModelUsageRollup[]
+	byCaller: Array<{ caller: string; calls: number; lastUsedAt: string | null }>
+}
+
+export interface PublicJobRecord {
+	id: string
+	kind: 'tts_longform'
+	status: JobStatus
+	modelId: string
+	voiceId: string | null
+	verifySttModelId: string | null
+	preset: 'raw' | 'podcast-target-v2'
+	sourceSha256: string
+	totalSegments: number
+	completedSegments: number
+	outputDurationMs: number | null
+	summary: Record<string, unknown>
+	errorMessage: string | null
+	artifacts: string[]
+	createdAt: string
+	startedAt: string | null
+	finishedAt: string | null
+	updatedAt: string
+}
+
+export interface DiskBreakdown {
+	weightsBytes: number
+	runtimesBytes: number
+	voicesBytes: number
+	jobsBytes: number
+	reclaimableBytes: number
+	totalBytes: number
+	orphanBlobsCount: number
+	stagingCount: number
+}
+
+export interface SystemResources {
+	totalMemBytes: number
+	availableMemBytes: number
+	swapUsedBytes: number
+	workersVramBytes: number
+	disk: DiskBreakdown
+}
+
+export interface LiveHealthResponse {
+	ok: boolean
+	version: string
+	uptimeSec: number
+	homeInitialized: boolean
+	mockWorkers: boolean
+}
+
+export interface OpenAiWordTiming {
+	word: string
+	start: number
+	end: number
+}
+
+export interface OpenAiTranscriptionResponse {
+	task?: 'transcribe'
+	language?: string
+	duration?: number
+	text: string
+	words?: OpenAiWordTiming[]
+}
+
+export interface OpenAiModelEntry {
+	id: string
+	object: 'model'
+	owned_by: string
+	kiwy: {
+		task: ModelTask
+		family: string
+		runtimeId: string
+		runtimeStatus: RuntimeStatus
+		aliases: string[]
+		quantization: string | null
+		sizeBytes: number
+		license: string
+		capabilities: ModelCapabilities
+	}
+}
+
+export interface LegacyAssetCandidate {
+	kind: 'weight' | 'voice'
+	assetId: string
+	modelId: string
+	sourceLabel: string
+	exists: boolean
+	sizeBytes: number
+	alreadyMigrated: boolean
+	action: 'migrate' | 'skip_exists' | 'missing'
+}
+
+export interface LegacyMigrationReport {
+	dryRun: boolean
+	mode: 'copy' | 'move'
+	items: LegacyAssetCandidate[]
+	totalMigratableBytes: number
+	migratedCount: number
+}
