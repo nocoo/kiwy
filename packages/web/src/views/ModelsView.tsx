@@ -489,7 +489,7 @@ export function ModelsView({
 					if (!open) setUpgradeTarget(null)
 				}}
 			>
-				<DialogContent className="max-w-2xl">
+				<DialogContent className="w-[min(92vw,48rem)] sm:max-w-3xl">
 					<DialogHeader>
 						<DialogTitle>Upgrade {upgradeTarget?.displayName ?? ''}</DialogTitle>
 						<DialogDescription>
@@ -501,13 +501,14 @@ export function ModelsView({
 					{upgradeTarget && (
 						<div className="space-y-4">
 							<div className="space-y-2">
-								<div className="flex items-center justify-between gap-2">
+								<div className="flex items-center justify-between gap-3">
 									<span className="text-basalt-xs font-medium text-basalt-muted-foreground">
 										Agent Upgrade Prompt (includes repo paths, API &amp; smoke tests)
 									</span>
 									<Button
 										size="sm"
 										variant="default"
+										className="shrink-0 whitespace-nowrap"
 										onClick={() => void handleCopyUpgradePrompt()}
 									>
 										{promptCopied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
@@ -536,6 +537,7 @@ export function ModelsView({
 									<Button
 										size="sm"
 										variant="outline"
+										className="shrink-0 whitespace-nowrap"
 										disabled={!localSourceDir.trim()}
 										loading={busyId === `upgrade:${upgradeTarget.weightAssetId}`}
 										onClick={() => void handleApplyLocalUpgrade()}
