@@ -22,6 +22,13 @@ describe('WAV RIFF parser and generator', () => {
 		expect(parsedExtra.channels).toBe(2)
 		expect(parsedExtra.durationMs).toBe(250)
 		expect(parsedExtra.dataOffset).toBe(56)
+
+		// Streaming WAV placeholder data chunk size (0x7fffff9b / 0xffffffff)
+		const streamingWav = new Uint8Array(standard)
+		new DataView(streamingWav.buffer).setUint32(40, 0x7fffff9b, true)
+		const parsedStream = parseWavBuffer(streamingWav)
+		expect(parsedStream.durationMs).toBe(500)
+		expect(parsedStream.dataSize).toBe(standard.byteLength - 44)
 	})
 
 	test('concatenates multiple PCM16 WAV clips with silence gap', () => {

@@ -34,8 +34,13 @@ export function parseWavBuffer(bytes: Uint8Array): WavInfo {
 
 	while (offset + 8 <= bytes.byteLength) {
 		const chunkId = readAscii(bytes, offset, 4)
-		const chunkSize = view.getUint32(offset + 4, true)
+		const rawChunkSize = view.getUint32(offset + 4, true)
 		const payloadStart = offset + 8
+		// Streaming TTS exporters (e.g. CosyVoice/FFmpeg pipes) write 0xFFFFFFFF or ~INT32_MAX
+		// as a placeholder data size when the stream length is unknown ahead of time.
+		const isStreamingDataPlaceholder =
+			chunkId === 'data' && (rawChunkSize === 0xffffffff || rawChunkSize >= 0x7fffff00)
+		const chunkSize = isStreamingDataPlaceholder ? bytes.byteLength - payloadStart : rawChunkSize
 		if (payloadStart + chunkSize > bytes.byteLength) {
 			throw new Error(`Invalid WAV: chunk '${chunkId}' exceeds buffer length`)
 		}
