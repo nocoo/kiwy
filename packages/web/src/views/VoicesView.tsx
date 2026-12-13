@@ -4,10 +4,11 @@ import { Button } from '@nocoo/basalt/components/button'
 import { Input } from '@nocoo/basalt/components/input'
 import { Label } from '@nocoo/basalt/components/label'
 import { LayerCard } from '@nocoo/basalt/components/layer-card'
-import { PageHeader } from '@nocoo/basalt/components/page-header'
 import { Textarea } from '@nocoo/basalt/components/textarea'
 import { CheckCircle2, Sparkles, Trash2, Upload } from '@nocoo/basalt/icons'
 import { useState } from 'react'
+import { CardHeading } from '../components/CardHeading.tsx'
+import { WorkspacePageHeader } from '../components/WorkspacePageHeader.tsx'
 import { createBrowserTestWav } from '../viewmodels/playground.state.ts'
 
 export function VoicesView({
@@ -59,22 +60,18 @@ export function VoicesView({
 	}
 
 	return (
-		<div className="flex flex-col gap-6">
-			<PageHeader
+		<>
+			<WorkspacePageHeader
 				title="Reference Voice Library"
 				description="Managed WAV voice profiles verified by SHA-256 on every synthesis request. Draft transcripts with local STT in one click."
 			/>
 
 			<LayerCard>
-				<LayerCard.Header divided>
-					<div>
-						<LayerCard.Title>Register Reference Voice</LayerCard.Title>
-						<LayerCard.Description>
-							Upload a clean WAV reference clip (or leave empty to create a synthetic test profile).
-						</LayerCard.Description>
-					</div>
-				</LayerCard.Header>
-				<LayerCard.Body className="flex flex-col gap-4">
+				<CardHeading
+					title="Register Reference Voice"
+					description="Upload a clean WAV reference clip, or leave it empty to create a synthetic test profile."
+				/>
+				<LayerCard.Body className="space-y-4">
 					<div className="grid grid-cols-1 gap-4 md:grid-cols-3">
 						<div className="flex flex-col gap-1.5">
 							<Label>Voice ID</Label>
@@ -96,6 +93,7 @@ export function VoicesView({
 							<Label>WAV Reference File</Label>
 							<Input
 								type="file"
+								className="file:mr-3"
 								accept="audio/wav,.wav"
 								onChange={(e) => setFile(e.target.files?.[0] ?? null)}
 							/>
@@ -123,28 +121,21 @@ export function VoicesView({
 				</LayerCard.Body>
 			</LayerCard>
 
-			<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+			<div className="grid grid-cols-1 gap-basalt-layout-lg md:grid-cols-2">
 				{voices.map((voice) => {
 					const textValue = drafts[voice.id] ?? voice.referenceText
 					return (
 						<LayerCard key={voice.id} data-testid={`voice-card-${voice.id}`}>
-							<LayerCard.Header divided>
-								<div className="flex items-center justify-between gap-2">
-									<div>
-										<LayerCard.Title>{voice.displayName}</LayerCard.Title>
-										<LayerCard.Description>
-											<span className="font-mono">
-												{voice.id} · {voice.sampleRate} Hz · {formatDurationMs(voice.durationMs)} ·{' '}
-												{formatBytes(voice.sizeBytes)}
-											</span>
-										</LayerCard.Description>
-									</div>
-									<Badge tone={voice.transcriptVerified ? 'success' : 'warning'}>
-										{voice.transcriptVerified ? 'Verified' : 'Draft'}
+							<CardHeading
+								title={voice.displayName}
+								description={`${voice.id} · ${voice.sampleRate} Hz · ${formatDurationMs(voice.durationMs)} · ${formatBytes(voice.sizeBytes)}`}
+								actions={
+									<Badge tone={voice.transcriptVerified ? 'success' : 'warning'} dot>
+										{voice.transcriptVerified ? 'Verified' : 'Needs Review'}
 									</Badge>
-								</div>
-							</LayerCard.Header>
-							<LayerCard.Body className="flex flex-col gap-3">
+								}
+							/>
+							<LayerCard.Body className="space-y-3">
 								<audio
 									controls
 									preload="none"
@@ -153,11 +144,11 @@ export function VoicesView({
 								>
 									<track kind="captions" />
 								</audio>
-								<div className="font-mono text-xs text-basalt-muted-foreground">
-									SHA-256: {voice.audioSha256.slice(0, 16)}...
+								<div className="font-mono text-basalt-xs text-basalt-muted-foreground">
+									SHA-256 · {voice.audioSha256.slice(0, 16)}…
 								</div>
 								<Textarea
-									rows={2}
+									rows={3}
 									value={textValue}
 									onChange={(e) => setDrafts((prev) => ({ ...prev, [voice.id]: e.target.value }))}
 								/>
@@ -204,6 +195,6 @@ export function VoicesView({
 					)
 				})}
 			</div>
-		</div>
+		</>
 	)
 }

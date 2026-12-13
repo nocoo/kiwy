@@ -15,14 +15,28 @@ import {
 	ChartFrame,
 	GRID_PROPS,
 	RESPONSIVE_CONTAINER_PROPS,
-	chart,
+	chartTooltipProps,
+	getChartColor,
 } from '@nocoo/basalt/components/chart'
+import { Code } from '@nocoo/basalt/components/code'
+import { Empty } from '@nocoo/basalt/components/empty'
 import { LayerCard } from '@nocoo/basalt/components/layer-card'
-import { PageHeader } from '@nocoo/basalt/components/page-header'
 import { Progress } from '@nocoo/basalt/components/progress'
 import { StatCard, StatGrid } from '@nocoo/basalt/components/stat-card'
-import { Activity, Cpu, HardDrive, RefreshCw, Trash2 } from '@nocoo/basalt/icons'
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { Activity, ArrowRight, Cpu, HardDrive, RefreshCw, Trash2 } from '@nocoo/basalt/icons'
+import {
+	Bar,
+	BarChart,
+	CartesianGrid,
+	Cell,
+	ResponsiveContainer,
+	Tooltip,
+	XAxis,
+	YAxis,
+} from 'recharts'
+import { CardHeading } from '../components/CardHeading.tsx'
+import { TaskTag } from '../components/StatusBadges.tsx'
+import { WorkspacePageHeader } from '../components/WorkspacePageHeader.tsx'
 import { buildOverviewViewModel } from '../viewmodels/overview.state.ts'
 
 export function OverviewView({
@@ -51,21 +65,21 @@ export function OverviewView({
 	const vm = buildOverviewViewModel(resources, models, runtimes, usage)
 
 	return (
-		<div className="flex flex-col gap-6">
-			<PageHeader
+		<>
+			<WorkspacePageHeader
 				title="Overview & Storage"
 				description="Unified local STT & TTS weight store, memory guard, and OpenAI-compatible loopback gateway."
 				actions={
-					<div className="flex items-center gap-2">
+					<>
 						<Button variant="outline" size="sm" onClick={onRefresh} loading={loading}>
 							<RefreshCw className="size-4" />
 							Refresh
 						</Button>
-						<Button variant="secondary" size="sm" onClick={onRunGc} loading={gcRunning}>
+						<Button variant="outline" size="sm" onClick={onRunGc} loading={gcRunning}>
 							<Trash2 className="size-4" />
 							Run GC ({vm.reclaimableBytesFormatted})
 						</Button>
-					</div>
+					</>
 				}
 			/>
 
@@ -73,60 +87,68 @@ export function OverviewView({
 				<StatCard
 					title="Managed Storage"
 					value={vm.totalStorageFormatted}
-					subtitle={`Weights: ${vm.weightsBytesFormatted} (inode-deduplicated)`}
+					subtitle={`Weights ${vm.weightsBytesFormatted} · inode-deduplicated`}
 					icon={<HardDrive className="size-4" />}
+					iconColor="text-basalt-primary"
 					loading={loading && !resources}
 				/>
 				<StatCard
 					title="Models & Runtimes"
-					value={`${vm.installedModelsCount}`}
-					subtitle={`${vm.activeRuntimesCount} / ${vm.totalRuntimesCount} runtimes active`}
+					value={vm.installedModelsCount}
+					subtitle={`${vm.activeRuntimesCount} of ${vm.totalRuntimesCount} runtimes active`}
 					icon={<Cpu className="size-4" />}
+					iconColor="text-basalt-info"
 					loading={loading && models.length === 0}
 				/>
 				<StatCard
 					title="30-Day Calls"
 					value={vm.callsLast30Days}
-					subtitle={`Total audio: ${vm.totalAudioFormatted}`}
+					subtitle={`${vm.totalCalls} total · ${vm.totalAudioFormatted} audio`}
 					icon={<Activity className="size-4" />}
+					iconColor="text-basalt-success"
 					loading={loading && !usage}
 				/>
 				<StatCard
 					title="Reclaimable"
 					value={vm.reclaimableBytesFormatted}
-					subtitle={`${vm.coldModels.length} cold models (${vm.coldReclaimableFormatted})`}
+					subtitle={`${vm.coldModels.length} cold models · ${vm.coldReclaimableFormatted}`}
 					icon={<Trash2 className="size-4" />}
+					iconColor="text-basalt-warning"
 					loading={loading && !resources}
 				/>
 			</StatGrid>
 
-			<div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-				<LayerCard className="lg:col-span-2">
-					<LayerCard.Header divided>
-						<div>
-							<LayerCard.Title>Disk Breakdown (Deduplicated)</LayerCard.Title>
-							<LayerCard.Description>
-								True on-disk usage across managed weights, isolated runtimes, voices, jobs, and
-								reclaimable space.
-							</LayerCard.Description>
-						</div>
-					</LayerCard.Header>
+			<div className="grid grid-cols-1 gap-basalt-layout-lg xl:grid-cols-3">
+				<LayerCard className="xl:col-span-2">
+					<CardHeading
+						title="Disk Breakdown (Deduplicated)"
+						description="True on-disk usage across weights, isolated runtimes, voices, jobs, and reclaimable space."
+					/>
 					<LayerCard.Body>
-						<ChartFrame ariaLabel="Disk breakdown by category" size="md">
+						<ChartFrame
+							ariaLabel="Disk breakdown by category"
+							size="md"
+							summary={`Managed storage totals ${vm.totalStorageFormatted}.`}
+						>
 							<ResponsiveContainer {...RESPONSIVE_CONTAINER_PROPS}>
-								<BarChart data={vm.diskSlices} margin={{ top: 8, right: 16, left: 4, bottom: 4 }}>
+								<BarChart data={vm.diskSlices} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
 									<CartesianGrid {...GRID_PROPS} />
 									<XAxis dataKey="label" {...AXIS_CONFIG} />
-									<YAxis {...AXIS_CONFIG} unit=" GiB" />
+									<YAxis {...AXIS_CONFIG} unit=" GiB" width={64} />
 									<Tooltip
-										formatter={(val: unknown) => [`${Number(val ?? 0).toFixed(3)} GiB`, 'Size']}
+										{...chartTooltipProps({ cursor: 'bar' })}
+										formatter={(value: unknown) => [`${Number(value ?? 0).toFixed(3)} GiB`, 'Size']}
 									/>
 									<Bar
 										dataKey="gb"
-										fill={chart.primary}
 										radius={BAR_RADIUS.vertical}
+										maxBarSize={56}
 										{...ANIMATION_PROPS}
-									/>
+									>
+										{vm.diskSlices.map((slice, index) => (
+											<Cell key={slice.key} fill={getChartColor(index)} />
+										))}
+									</Bar>
 								</BarChart>
 							</ResponsiveContainer>
 						</ChartFrame>
@@ -134,92 +156,108 @@ export function OverviewView({
 				</LayerCard>
 
 				<LayerCard>
-					<LayerCard.Header divided>
-						<div>
-							<LayerCard.Title>Unified Memory Guard</LayerCard.Title>
-							<LayerCard.Description>
-								Host unified memory and worker footprint.
-							</LayerCard.Description>
-						</div>
-					</LayerCard.Header>
-					<LayerCard.Body className="flex flex-col gap-4">
-						<div className="flex flex-col gap-2">
-							<div className="flex items-center justify-between text-sm">
+					<CardHeading
+						title="Unified Memory Guard"
+						description="Host unified memory and worker footprint."
+					/>
+					<LayerCard.Body className="space-y-4">
+						<div className="space-y-2">
+							<div className="flex items-baseline justify-between text-basalt-sm">
 								<span className="text-basalt-muted-foreground">Host Memory Used</span>
-								<span className="font-mono font-medium">{vm.memoryUsedPercent}%</span>
+								<span className="font-medium tabular-nums">{vm.memoryUsedPercent}%</span>
 							</div>
-							<Progress value={vm.memoryUsedPercent} />
-							<div className="flex items-center justify-between text-xs text-basalt-muted-foreground">
-								<span>Available: {vm.memoryAvailableFormatted}</span>
-								<span>Total: {vm.memoryTotalFormatted}</span>
+							<Progress value={vm.memoryUsedPercent} tone={vm.memoryTone} />
+							<div className="flex items-center justify-between text-basalt-xs text-basalt-muted-foreground tabular-nums">
+								<span>{vm.memoryAvailableFormatted} available</span>
+								<span>{vm.memoryTotalFormatted} total</span>
 							</div>
 						</div>
-						<div className="flex items-center justify-between border-t border-basalt-border pt-3 text-sm">
-							<span className="text-basalt-muted-foreground">Active Workers VRAM</span>
-							<span className="font-mono">{vm.workersVramFormatted}</span>
-						</div>
-						<div className="flex items-center justify-between text-sm">
-							<span className="text-basalt-muted-foreground">Host Swap Used</span>
-							<Badge tone={vm.swapWarning ? 'warning' : 'success'}>{vm.swapUsedFormatted}</Badge>
-						</div>
-						<div className="rounded-basalt-md bg-basalt-muted/60 p-3 text-xs text-basalt-muted-foreground">
-							<div className="mb-1 font-medium text-basalt-foreground">OpenAI Gateway Endpoint</div>
-							<code className="block font-mono">http://127.0.0.1:37070/v1</code>
-							<div className="mt-2 flex flex-wrap gap-1">
-								{aliases.map((a) => (
-									<Badge key={a.alias} tone="info" variant="outline">
-										{a.alias} -&gt; {a.targetModelId}
+						<dl className="space-y-2 border-t border-basalt-border/60 pt-3 text-basalt-sm">
+							<div className="flex items-center justify-between gap-2">
+								<dt className="text-basalt-muted-foreground">Active Workers VRAM</dt>
+								<dd className="font-medium tabular-nums">{vm.workersVramFormatted}</dd>
+							</div>
+							<div className="flex items-center justify-between gap-2">
+								<dt className="text-basalt-muted-foreground">Host Swap Used</dt>
+								<dd>
+									<Badge tone={vm.swapWarning ? 'warning' : 'success'}>
+										{vm.swapUsedFormatted}
 									</Badge>
-								))}
+								</dd>
 							</div>
-						</div>
+						</dl>
 					</LayerCard.Body>
 				</LayerCard>
 			</div>
 
-			<LayerCard>
-				<LayerCard.Header divided>
-					<div className="flex items-center justify-between gap-4">
-						<div>
-							<LayerCard.Title>Cold Models (&gt;= 30 Days Unused)</LayerCard.Title>
-							<LayerCard.Description>
-								Identify large weights that have not been invoked recently and reclaim space safely.
-							</LayerCard.Description>
-						</div>
-						<Button variant="outline" size="sm" onClick={onGoToModels}>
-							Manage Models
-						</Button>
-					</div>
-				</LayerCard.Header>
-				<LayerCard.Body>
-					{vm.coldModels.length === 0 ? (
-						<p className="text-sm text-basalt-muted-foreground">
-							All installed models have been active within the last 30 days.
-						</p>
-					) : (
-						<div className="flex flex-col gap-2">
-							{vm.coldModels.map((model) => (
-								<div
-									key={model.id}
-									className="flex items-center justify-between rounded-basalt-md bg-basalt-muted/40 px-3 py-2 text-sm"
+			<div className="grid grid-cols-1 gap-basalt-layout-lg xl:grid-cols-3">
+				<LayerCard>
+					<CardHeading title="Gateway Endpoint" description="Loopback only · no authentication." />
+					<LayerCard.Body className="space-y-3">
+						<Code className="block w-full overflow-x-auto px-2 py-1.5">
+							http://127.0.0.1:37070/v1
+						</Code>
+						<ul className="space-y-1.5">
+							{aliases.map((a) => (
+								<li
+									key={a.alias}
+									className="flex min-w-0 flex-col gap-1 rounded-basalt-md border border-basalt-border/60 bg-basalt-background/40 px-2.5 py-2"
 								>
-									<div className="flex items-center gap-2">
-										<span className="font-medium">{model.displayName}</span>
-										<Badge tone="neutral">{model.task.toUpperCase()}</Badge>
-										<span className="font-mono text-xs text-basalt-muted-foreground">
-											{model.id}
-										</span>
-									</div>
-									<div className="flex items-center gap-3">
-										<span className="font-mono text-xs">{formatBytes(model.sizeBytes)}</span>
-										<Badge tone="warning">Unused</Badge>
-									</div>
-								</div>
+									<Code className="w-fit">{a.alias}</Code>
+									<span className="flex min-w-0 items-center gap-1.5 text-basalt-xs text-basalt-muted-foreground">
+										<ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
+										<span className="truncate font-mono">{a.targetModelId}</span>
+									</span>
+								</li>
 							))}
-						</div>
-					)}
-				</LayerCard.Body>
-			</LayerCard>
-		</div>
+						</ul>
+					</LayerCard.Body>
+				</LayerCard>
+
+				<LayerCard className="xl:col-span-2">
+					<CardHeading
+						title="Cold Models"
+						description="Weights unused for 30+ days — candidates for safe cleanup."
+						actions={
+							<Button variant="outline" size="sm" onClick={onGoToModels}>
+								Manage Models
+							</Button>
+						}
+					/>
+					<LayerCard.Body>
+						{vm.coldModels.length === 0 ? (
+							<Empty
+								size="sm"
+								title="No cold models"
+								description="Every installed model was used within the last 30 days."
+							/>
+						) : (
+							<ul className="space-y-1.5">
+								{vm.coldModels.map((model) => (
+									<li
+										key={model.id}
+										className="flex items-center justify-between gap-3 rounded-basalt-md border border-basalt-border/60 bg-basalt-background/40 px-3 py-2 text-basalt-sm"
+									>
+										<div className="flex min-w-0 items-center gap-2">
+											<TaskTag task={model.task} />
+											<span className="truncate font-medium">{model.displayName}</span>
+											<span className="hidden truncate font-mono text-basalt-xs text-basalt-muted-foreground sm:inline">
+												{model.id}
+											</span>
+										</div>
+										<div className="flex shrink-0 items-center gap-2">
+											<span className="font-mono text-basalt-xs tabular-nums">
+												{formatBytes(model.sizeBytes)}
+											</span>
+											<Badge tone="warning">Cold</Badge>
+										</div>
+									</li>
+								))}
+							</ul>
+						)}
+					</LayerCard.Body>
+				</LayerCard>
+			</div>
+		</>
 	)
 }

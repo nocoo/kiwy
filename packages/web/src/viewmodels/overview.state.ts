@@ -7,6 +7,7 @@ import {
 	formatDurationMs,
 	isColdModel,
 } from '@kiwy/shared'
+import { memoryTone } from './badge-format.state.ts'
 
 export interface DiskChartSlice {
 	key: 'weights' | 'runtimes' | 'voices' | 'jobs' | 'reclaimable'
@@ -28,6 +29,7 @@ export interface OverviewViewModel {
 	totalCalls: number
 	totalAudioFormatted: string
 	memoryUsedPercent: number
+	memoryTone: 'default' | 'warning' | 'danger'
 	memoryAvailableFormatted: string
 	memoryTotalFormatted: string
 	swapUsedFormatted: string
@@ -122,6 +124,7 @@ export function buildOverviewViewModel(
 		totalCalls: usage?.totalCalls ?? 0,
 		totalAudioFormatted: formatDurationMs(usage?.totalAudioDurationMs ?? 0),
 		memoryUsedPercent,
+		memoryTone: memoryTone(memoryUsedPercent),
 		memoryAvailableFormatted: formatBytes(availMem),
 		memoryTotalFormatted: formatBytes(totalMem),
 		swapUsedFormatted: formatBytes(swapUsedBytes),

@@ -48,7 +48,7 @@ export function summarizeCapabilities(model: PublicModel): string[] {
 	const tags: string[] = [`${(caps.nativeSampleRate / 1000).toFixed(1)} kHz Native`]
 	if (caps.voiceCloning) tags.push('Voice Cloning')
 	if (caps.asyncJob) tags.push('Async Longform')
-	if (caps.maxSyncTokens) tags.push(`Sync <= ${caps.maxSyncTokens} tok`)
+	if (caps.maxSyncTokens) tags.push(`Sync ≤ ${caps.maxSyncTokens} Tok`)
 	return tags
 }
 

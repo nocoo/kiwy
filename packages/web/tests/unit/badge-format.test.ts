@@ -1,0 +1,49 @@
+import { describe, expect, test } from 'bun:test'
+import {
+	formatAliasLabel,
+	formatCallCount,
+	formatDriverLabel,
+	formatJobStatusLabel,
+	formatRequestOutcome,
+	formatResidencyLabel,
+	formatRuntimeStatusLabel,
+	formatShortRevision,
+	formatTaskLabel,
+	formatWarningLabel,
+	formatWeightStatusLabel,
+	memoryTone,
+} from '../../src/viewmodels/badge-format.state.ts'
+
+describe('badge-format ViewModel', () => {
+	test('normalizes labels to consistent casing', () => {
+		expect(formatTaskLabel('stt')).toBe('STT')
+		expect(formatTaskLabel('job_tts')).toBe('TTS')
+		expect(formatTaskLabel('diarization')).toBe('Diarization')
+		expect(formatTaskLabel('audio_decision')).toBe('Audio Decision')
+		expect(formatRuntimeStatusLabel('ready')).toBe('Ready')
+		expect(formatWeightStatusLabel('corrupted')).toBe('Corrupted')
+		expect(formatJobStatusLabel('postprocessing')).toBe('Post-processing')
+		expect(formatResidencyLabel('ondemand')).toBe('On Demand')
+		expect(formatDriverLabel('fish-drama')).toBe('Fish Drama')
+		expect(formatAliasLabel(' stt/default ')).toBe('stt/default')
+	})
+
+	test('humanizes warnings, outcomes, revisions, and counts', () => {
+		expect(formatWarningLabel('prompt_ignored')).toBe('Prompt Ignored')
+		expect(formatWarningLabel('word_timestamps_unsupported')).toBe('No Word Timestamps')
+		expect(formatWarningLabel('custom_thing')).toBe('Custom Thing')
+		expect(formatRequestOutcome('ok', 200)).toBe('200 OK')
+		expect(formatRequestOutcome('error', 500)).toBe('500 Error')
+		expect(formatRequestOutcome('cancelled', 499)).toBe('499 Cancelled')
+		expect(formatShortRevision('fedc7cc92bab5a18')).toBe('fedc7cc9')
+		expect(formatShortRevision('local')).toBe('local')
+		expect(formatCallCount(1)).toBe('1 call')
+		expect(formatCallCount(1200)).toBe('1,200 calls')
+	})
+
+	test('maps memory pressure to progress tone', () => {
+		expect(memoryTone(40)).toBe('default')
+		expect(memoryTone(80)).toBe('warning')
+		expect(memoryTone(95)).toBe('danger')
+	})
+})

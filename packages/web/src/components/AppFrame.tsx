@@ -114,11 +114,11 @@ export function AppFrame({
 						{renderGroup('assets', 'Local Assets')}
 					</SidebarNav>
 					{!collapsed && (
-						<SidebarFooter className="px-3 pb-3">
-							<div className="flex items-center justify-between gap-2 rounded-basalt-md bg-basalt-muted/60 px-2.5 py-2 text-xs text-basalt-muted-foreground">
-								<span className="font-mono">127.0.0.1</span>
-								<Badge tone={mockWorkers ? 'warning' : 'success'} dot>
-									{mockWorkers ? 'Mock Mode' : 'Local MLX'}
+						<SidebarFooter className="px-2 pt-1 pb-2.5">
+							<div className="flex flex-col items-start gap-1.5 rounded-basalt-md border border-basalt-border/60 bg-basalt-background/60 px-2.5 py-2 text-basalt-xs text-basalt-muted-foreground">
+								<span className="font-mono tabular-nums">127.0.0.1:37070</span>
+								<Badge tone={mockWorkers ? 'warning' : 'success'} dot className="whitespace-nowrap">
+									{mockWorkers ? 'Mock Workers' : 'Local MLX'}
 								</Badge>
 							</div>
 						</SidebarFooter>
@@ -131,7 +131,7 @@ export function AppFrame({
 					/>
 					<div className="flex min-h-0 min-w-0 flex-1 flex-col px-basalt-space-lg pb-basalt-space-lg md:px-basalt-layout-sm md:pb-basalt-layout-sm">
 						<ContentIsland>
-							<div className="mx-auto flex w-full max-w-6xl flex-col gap-6 p-6">{children}</div>
+							<div className="flex min-w-0 flex-col gap-basalt-layout-lg">{children}</div>
 						</ContentIsland>
 					</div>
 				</AppMain>

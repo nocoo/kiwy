@@ -4,7 +4,6 @@ import { Button } from '@nocoo/basalt/components/button'
 import { Input } from '@nocoo/basalt/components/input'
 import { Label } from '@nocoo/basalt/components/label'
 import { LayerCard } from '@nocoo/basalt/components/layer-card'
-import { PageHeader } from '@nocoo/basalt/components/page-header'
 import {
 	Select,
 	SelectContent,
@@ -16,7 +15,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@nocoo/basalt/componen
 import { Textarea } from '@nocoo/basalt/components/textarea'
 import { Play, Volume2, Waves } from '@nocoo/basalt/icons'
 import { useState } from 'react'
+import { CardHeading } from '../components/CardHeading.tsx'
+import { WorkspacePageHeader } from '../components/WorkspacePageHeader.tsx'
 import type { SttPlaygroundResult, TtsPlaygroundResult } from '../services/api-client.ts'
+import { formatWarningLabel } from '../viewmodels/badge-format.state.ts'
 import { createBrowserTestWav, evaluateSyncTtsGuard } from '../viewmodels/playground.state.ts'
 
 export function PlaygroundView({
@@ -109,27 +111,31 @@ export function PlaygroundView({
 	}
 
 	return (
-		<div className="flex flex-col gap-6">
-			<PageHeader
+		<>
+			<WorkspacePageHeader
 				title="STT & TTS Playground"
 				description="Run live speech recognition and voice synthesis through the loopback /v1/* gateway."
 			/>
 
 			<Tabs defaultValue="stt">
 				<TabsList>
-					<TabsTrigger value="stt">
+					<TabsTrigger value="stt" className="gap-1.5">
 						<Waves className="size-4" />
 						Speech-to-Text (STT)
 					</TabsTrigger>
-					<TabsTrigger value="tts">
+					<TabsTrigger value="tts" className="gap-1.5">
 						<Volume2 className="size-4" />
 						Text-to-Speech (TTS)
 					</TabsTrigger>
 				</TabsList>
 
-				<TabsContent value="stt" className="pt-4">
+				<TabsContent value="stt" className="pt-basalt-layout">
 					<LayerCard>
-						<LayerCard.Body className="flex flex-col gap-4">
+						<CardHeading
+							title="Speech-to-Text"
+							description="Upload audio or run a synthetic sample; unsupported options return honest warnings."
+						/>
+						<LayerCard.Body className="space-y-4">
 							<div className="grid grid-cols-1 gap-4 md:grid-cols-3">
 								<div className="flex flex-col gap-1.5">
 									<Label>STT Model / Alias</Label>
@@ -162,9 +168,10 @@ export function PlaygroundView({
 									</Select>
 								</div>
 								<div className="flex flex-col gap-1.5">
-									<Label>Audio File (optional, synthetic WAV if empty)</Label>
+									<Label>Audio File (optional)</Label>
 									<Input
 										type="file"
+										className="file:mr-3"
 										accept="audio/*"
 										onChange={(e) => setSttFile(e.target.files?.[0] ?? null)}
 									/>
@@ -172,7 +179,7 @@ export function PlaygroundView({
 							</div>
 
 							<div className="flex flex-col gap-1.5">
-								<Label>Hotword / Prompt (honest warning emitted if unsupported)</Label>
+								<Label>Hotwords / Prompt</Label>
 								<Input
 									value={sttPrompt}
 									onChange={(e) => setSttPrompt(e.target.value)}
@@ -188,38 +195,42 @@ export function PlaygroundView({
 							</div>
 
 							{sttResult && (
-								<div className="flex flex-col gap-3 rounded-basalt-md bg-basalt-muted/50 p-4">
-									<div className="flex flex-wrap items-center gap-2 text-xs">
+								<LayerCard.Well className="space-y-3">
+									<div className="flex flex-wrap items-center gap-1.5">
 										<Badge tone="success">{sttResult.resolvedModel}</Badge>
 										<Badge tone="neutral">Decode {sttResult.decodeMs.toFixed(1)} ms</Badge>
 										<Badge tone="neutral">Queue {sttResult.queueMs.toFixed(1)} ms</Badge>
 										{sttResult.warnings.map((w) => (
 											<Badge key={w} tone="warning">
-												Warning: {w}
+												{formatWarningLabel(w)}
 											</Badge>
 										))}
 									</div>
-									<p className="text-base font-medium" data-testid="stt-transcript-output">
+									<p className="text-basalt-base font-medium" data-testid="stt-transcript-output">
 										{sttResult.response.text}
 									</p>
 									{sttResult.response.words && sttResult.response.words.length > 0 && (
-										<div className="flex flex-wrap gap-1.5">
+										<div className="flex flex-wrap gap-1">
 											{sttResult.response.words.map((w, idx) => (
 												<Badge key={`${w.word}-${idx}`} tone="neutral" variant="outline">
-													{w.word} ({w.start.toFixed(2)}s)
+													{w.word} · {w.start.toFixed(2)}s
 												</Badge>
 											))}
 										</div>
 									)}
-								</div>
+								</LayerCard.Well>
 							)}
 						</LayerCard.Body>
 					</LayerCard>
 				</TabsContent>
 
-				<TabsContent value="tts" className="pt-4">
+				<TabsContent value="tts" className="pt-basalt-layout">
 					<LayerCard>
-						<LayerCard.Body className="flex flex-col gap-4">
+						<CardHeading
+							title="Text-to-Speech"
+							description="Synthesis keeps the model's native sample rate; long scripts route to async jobs."
+						/>
+						<LayerCard.Body className="space-y-4">
 							<div className="grid grid-cols-1 gap-4 md:grid-cols-3">
 								<div className="flex flex-col gap-1.5">
 									<Label>TTS Model / Alias</Label>
@@ -265,7 +276,7 @@ export function PlaygroundView({
 							<div className="flex flex-col gap-1.5">
 								<div className="flex items-center justify-between">
 									<Label>Input Text</Label>
-									<span className="font-mono text-xs text-basalt-muted-foreground">
+									<span className="font-mono text-basalt-xs tabular-nums text-basalt-muted-foreground">
 										~{ttsGuard.estimatedTokens} tokens
 										{maxSyncTokens ? ` / sync limit ${maxSyncTokens}` : ''}
 									</span>
@@ -304,11 +315,8 @@ export function PlaygroundView({
 							</div>
 
 							{ttsResult && (
-								<div
-									className="flex flex-col gap-3 rounded-basalt-md bg-basalt-muted/50 p-4"
-									data-testid="tts-audio-output"
-								>
-									<div className="flex flex-wrap items-center gap-2 text-xs">
+								<LayerCard.Well className="space-y-3" data-testid="tts-audio-output">
+									<div className="flex flex-wrap items-center gap-1.5">
 										<Badge tone="success">{ttsResult.resolvedModel}</Badge>
 										<Badge tone="info">{ttsResult.sampleRate} Hz Native</Badge>
 										<Badge tone="neutral">{ttsResult.durationMs} ms</Badge>
@@ -317,12 +325,12 @@ export function PlaygroundView({
 									<audio controls src={ttsResult.audioBlobUrl} className="w-full">
 										<track kind="captions" />
 									</audio>
-								</div>
+								</LayerCard.Well>
 							)}
 						</LayerCard.Body>
 					</LayerCard>
 				</TabsContent>
 			</Tabs>
-		</div>
+		</>
 	)
 }

@@ -17,7 +17,7 @@ test.describe('Kiwy Overview & Models Dashboard', () => {
 		await page.goto('/')
 		await expect(page.getByRole('heading', { name: 'Overview & Storage' })).toBeVisible()
 		await expect(page.getByText(`v${live.version}`)).toBeVisible()
-		await expect(page.getByText('Managed Storage')).toBeVisible()
+		await expect(page.getByText('Managed Storage', { exact: true })).toBeVisible()
 		await expect(page.getByText('Disk Breakdown (Deduplicated)')).toBeVisible()
 
 		await page.getByRole('button', { name: /Run GC/ }).click()

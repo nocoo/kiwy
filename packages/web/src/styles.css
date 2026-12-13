@@ -14,3 +14,9 @@
 		@apply bg-basalt-background text-basalt-foreground antialiased;
 	}
 }
+
+@layer components {
+	[data-slot="badge"] {
+		white-space: nowrap;
+	}
+}

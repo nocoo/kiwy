@@ -17,11 +17,12 @@ import {
 	GRID_PROPS,
 	RESPONSIVE_CONTAINER_PROPS,
 	chart,
+	chartTooltipProps,
 } from '@nocoo/basalt/components/chart'
+import { Empty } from '@nocoo/basalt/components/empty'
 import { Input } from '@nocoo/basalt/components/input'
 import { Label } from '@nocoo/basalt/components/label'
 import { LayerCard } from '@nocoo/basalt/components/layer-card'
-import { PageHeader } from '@nocoo/basalt/components/page-header'
 import { Progress } from '@nocoo/basalt/components/progress'
 import {
 	Select,
@@ -42,6 +43,8 @@ import { Textarea } from '@nocoo/basalt/components/textarea'
 import { Play, RefreshCw, Square } from '@nocoo/basalt/icons'
 import { useState } from 'react'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { CardHeading } from '../components/CardHeading.tsx'
+import { WorkspacePageHeader } from '../components/WorkspacePageHeader.tsx'
 import {
 	type UsageFilterState,
 	buildUsageChartPoints,
@@ -49,6 +52,11 @@ import {
 	filterUsageEvents,
 	jobStatusTone,
 } from '../viewmodels/activity.state.ts'
+import {
+	formatJobStatusLabel,
+	formatRequestOutcome,
+	formatWarningLabel,
+} from '../viewmodels/badge-format.state.ts'
 
 export function ActivityView({
 	models,
@@ -113,8 +121,8 @@ export function ActivityView({
 	}
 
 	return (
-		<div className="flex flex-col gap-6">
-			<PageHeader
+		<>
+			<WorkspacePageHeader
 				title="Longform Jobs & Usage Audit"
 				description="Queue multi-segment TTS jobs with local STT self-verification and audit every gateway invocation."
 				actions={
@@ -126,16 +134,11 @@ export function ActivityView({
 			/>
 
 			<LayerCard>
-				<LayerCard.Header divided>
-					<div>
-						<LayerCard.Title>Submit Longform TTS Job</LayerCard.Title>
-						<LayerCard.Description>
-							Automatically chunks scripts, writes resumable segment checkpoints, and verifies
-							output with local STT.
-						</LayerCard.Description>
-					</div>
-				</LayerCard.Header>
-				<LayerCard.Body className="flex flex-col gap-4">
+				<CardHeading
+					title="Submit Longform TTS Job"
+					description="Chunks scripts, writes resumable segment checkpoints, and verifies output with local STT."
+				/>
+				<LayerCard.Body className="space-y-4">
 					<div className="grid grid-cols-1 gap-4 md:grid-cols-3">
 						<div className="flex flex-col gap-1.5">
 							<Label>TTS Model</Label>
@@ -197,28 +200,33 @@ export function ActivityView({
 			</LayerCard>
 
 			<LayerCard>
-				<LayerCard.Header divided>
-					<LayerCard.Title>Async Job Queue</LayerCard.Title>
-				</LayerCard.Header>
-				<LayerCard.Body className="flex flex-col gap-3">
+				<CardHeading
+					title="Async Job Queue"
+					description="Segment progress, artifacts, and resumable checkpoints."
+				/>
+				<LayerCard.Body className="space-y-2">
 					{jobs.length === 0 ? (
-						<p className="text-sm text-basalt-muted-foreground">No longform jobs submitted yet.</p>
+						<Empty
+							size="sm"
+							title="No jobs yet"
+							description="Submitted longform jobs appear here."
+						/>
 					) : (
 						jobs.map((job) => {
 							const pct = computeJobProgressPercent(job)
 							return (
 								<div
 									key={job.id}
-									className="flex flex-col gap-2 rounded-basalt-md bg-basalt-muted/40 p-3 text-sm"
+									className="flex flex-col gap-2 rounded-basalt-md border border-basalt-border/60 bg-basalt-background/40 px-3 py-2.5 text-basalt-sm"
 									data-testid={`job-row-${job.id}`}
 								>
 									<div className="flex flex-wrap items-center justify-between gap-2">
 										<div className="flex items-center gap-2">
 											<span className="font-mono font-medium">{job.id}</span>
 											<Badge tone={jobStatusTone(job.status)} dot>
-												{job.status}
+												{formatJobStatusLabel(job.status)}
 											</Badge>
-											<span className="text-xs text-basalt-muted-foreground">
+											<span className="text-basalt-xs text-basalt-muted-foreground tabular-nums">
 												{job.modelId} · {job.completedSegments}/{job.totalSegments} segments
 											</span>
 										</div>
@@ -228,7 +236,7 @@ export function ActivityView({
 													href={`/api/jobs/${encodeURIComponent(job.id)}/artifacts/master.wav`}
 													target="_blank"
 													rel="noreferrer"
-													className="text-xs font-medium text-basalt-primary underline"
+													className="text-basalt-xs font-medium text-basalt-primary underline-offset-2 hover:underline"
 												>
 													master.wav
 												</a>
@@ -238,7 +246,7 @@ export function ActivityView({
 													href={`/api/jobs/${encodeURIComponent(job.id)}/artifacts/verify.json`}
 													target="_blank"
 													rel="noreferrer"
-													className="text-xs font-medium text-basalt-primary underline"
+													className="text-basalt-xs font-medium text-basalt-primary underline-offset-2 hover:underline"
 												>
 													verify.json
 												</a>
@@ -275,21 +283,27 @@ export function ActivityView({
 
 			{chartData.length > 0 && (
 				<LayerCard>
-					<LayerCard.Header divided>
-						<LayerCard.Title>Calls by Model</LayerCard.Title>
-					</LayerCard.Header>
+					<CardHeading title="Calls by Model" description="Total invocations per managed model." />
 					<LayerCard.Body>
-						<ChartFrame ariaLabel="Calls by model" size="sm">
+						<ChartFrame ariaLabel="Calls by model" size="md">
 							<ResponsiveContainer {...RESPONSIVE_CONTAINER_PROPS}>
-								<BarChart data={chartData} margin={{ top: 8, right: 16, left: 4, bottom: 4 }}>
-									<CartesianGrid {...GRID_PROPS} />
-									<XAxis dataKey="modelId" {...AXIS_CONFIG} />
-									<YAxis {...AXIS_CONFIG} allowDecimals={false} />
-									<Tooltip />
+								<BarChart
+									data={chartData}
+									layout="vertical"
+									margin={{ top: 4, right: 16, left: 0, bottom: 0 }}
+								>
+									<CartesianGrid {...GRID_PROPS} horizontal={false} vertical />
+									<XAxis type="number" {...AXIS_CONFIG} allowDecimals={false} />
+									<YAxis type="category" dataKey="modelId" width={176} {...AXIS_CONFIG} />
+									<Tooltip
+										{...chartTooltipProps({ cursor: 'bar' })}
+										formatter={(value: unknown) => [`${value} calls`, 'Calls']}
+									/>
 									<Bar
 										dataKey="calls"
 										fill={chart.teal}
-										radius={BAR_RADIUS.vertical}
+										radius={BAR_RADIUS.horizontal}
+										maxBarSize={20}
 										{...ANIMATION_PROPS}
 									/>
 								</BarChart>
@@ -300,79 +314,84 @@ export function ActivityView({
 			)}
 
 			<LayerCard>
-				<LayerCard.Header divided>
-					<div className="flex flex-wrap items-center justify-between gap-3">
-						<LayerCard.Title>Request Audit Log ({visibleEvents.length})</LayerCard.Title>
-						<div className="flex items-center gap-2">
-							<Input
-								value={usageFilter.caller}
-								onChange={(e) => setUsageFilter((prev) => ({ ...prev, caller: e.target.value }))}
-								placeholder="Filter caller..."
-								className="w-44"
-							/>
-							<Select
-								value={usageFilter.status}
-								onValueChange={(v) =>
-									setUsageFilter((prev) => ({
-										...prev,
-										status: v as UsageFilterState['status'],
-									}))
-								}
-							>
-								<SelectTrigger className="w-32">
-									<SelectValue />
-								</SelectTrigger>
-								<SelectContent>
-									<SelectItem value="all">All Status</SelectItem>
-									<SelectItem value="ok">OK</SelectItem>
-									<SelectItem value="error">Error</SelectItem>
-								</SelectContent>
-							</Select>
-						</div>
+				<CardHeading
+					title={`Request Audit Log (${visibleEvents.length})`}
+					description="Every gateway call with caller, latency, RTFx, and capability warnings."
+				/>
+				<LayerCard.Body className="space-y-3 overflow-x-auto">
+					<div className="flex flex-wrap items-center gap-2">
+						<Input
+							value={usageFilter.caller}
+							onChange={(e) => setUsageFilter((prev) => ({ ...prev, caller: e.target.value }))}
+							placeholder="Filter caller"
+							aria-label="Filter by caller"
+							className="w-44"
+						/>
+						<Select
+							value={usageFilter.status}
+							onValueChange={(v) =>
+								setUsageFilter((prev) => ({ ...prev, status: v as UsageFilterState['status'] }))
+							}
+						>
+							<SelectTrigger className="w-36" aria-label="Filter by status">
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent>
+								<SelectItem value="all">All Status</SelectItem>
+								<SelectItem value="ok">OK</SelectItem>
+								<SelectItem value="error">Error</SelectItem>
+							</SelectContent>
+						</Select>
 					</div>
-				</LayerCard.Header>
-				<LayerCard.Body>
-					<Table>
+					<Table density="compact">
 						<TableHeader>
 							<TableRow>
-								<TableHead>Model / Alias</TableHead>
+								<TableHead>Model</TableHead>
 								<TableHead>Caller</TableHead>
 								<TableHead>Status</TableHead>
 								<TableHead textAlign="end">Audio</TableHead>
-								<TableHead textAlign="end">Decode / RTFx</TableHead>
+								<TableHead textAlign="end">Decode · RTFx</TableHead>
 								<TableHead>Warnings</TableHead>
 							</TableRow>
 						</TableHeader>
 						<TableBody>
 							{visibleEvents.map((ev) => (
 								<TableRow key={ev.id}>
-									<TableCell>
+									<TableCell className="whitespace-nowrap">
 										<div className="flex flex-col">
-											<span className="font-mono text-xs font-medium">{ev.modelId}</span>
+											<span className="font-mono text-basalt-xs font-medium">{ev.modelId}</span>
 											{ev.aliasUsed && (
-												<span className="font-mono text-xs text-basalt-muted-foreground">
+												<span className="font-mono text-basalt-xs text-basalt-muted-foreground">
 													via {ev.aliasUsed}
 												</span>
 											)}
 										</div>
 									</TableCell>
-									<TableCell className="font-mono text-xs">{ev.caller}</TableCell>
+									<TableCell className="whitespace-nowrap font-mono text-basalt-xs">
+										{ev.caller}
+									</TableCell>
 									<TableCell>
 										<Badge tone={ev.status === 'ok' ? 'success' : 'danger'}>
-											{ev.httpStatus} {ev.status}
+											{formatRequestOutcome(ev.status, ev.httpStatus)}
 										</Badge>
 									</TableCell>
-									<TableCell textAlign="end" className="font-mono text-xs">
+									<TableCell
+										textAlign="end"
+										className="whitespace-nowrap font-mono text-basalt-xs tabular-nums"
+									>
 										{formatDurationMs(ev.audioDurationMs)}
 									</TableCell>
-									<TableCell textAlign="end" className="font-mono text-xs">
-										{ev.decodeMs ? `${ev.decodeMs.toFixed(1)} ms` : '—'} / {formatRtfx(ev.rtfx)}
+									<TableCell
+										textAlign="end"
+										className="whitespace-nowrap font-mono text-basalt-xs tabular-nums"
+									>
+										{ev.decodeMs ? `${ev.decodeMs.toFixed(1)} ms` : '—'} · {formatRtfx(ev.rtfx)}
 									</TableCell>
 									<TableCell>
 										<div className="flex flex-wrap gap-1">
 											{ev.warnings.map((w) => (
 												<Badge key={w} tone="warning">
-													{w}
+													{formatWarningLabel(w)}
 												</Badge>
 											))}
 										</div>
@@ -383,6 +402,6 @@ export function ActivityView({
 					</Table>
 				</LayerCard.Body>
 			</LayerCard>
-		</div>
+		</>
 	)
 }
