@@ -17,6 +17,7 @@ import {
 } from '../../src/drivers/types.ts'
 import { resolveKiwyHome } from '../../src/home.ts'
 import {
+	parseMemoryPressureFreeBytes,
 	parseSysctlSwapUsedBytes,
 	parseVmStatOutput,
 	readHostMemorySnapshot,
@@ -309,9 +310,14 @@ describe('Drivers, capability helpers, and host memory parsers', () => {
 		expect(
 			readHostMemorySnapshot('darwin', (cmd) => {
 				if (cmd === 'sysctl') throw new Error('sysctl failed')
+				if (cmd === 'memory_pressure') return 'System-wide memory free percentage: 45%'
 				return sampleVmStat
 			}).swapUsedBytes,
 		).toBe(0)
+		expect(
+			parseMemoryPressureFreeBytes('System-wide memory free percentage: 50%', 100 * 1024 ** 3),
+		).toBe(50 * 1024 ** 3)
+		expect(parseMemoryPressureFreeBytes('no match', 1024)).toBe(0)
 		expect(getKiwyVersion('/tmp')).toBe('0.0.0')
 	})
 })

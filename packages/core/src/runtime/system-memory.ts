@@ -47,6 +47,13 @@ export function parseSysctlSwapUsedBytes(output: string): number {
 	return Math.round(value * (multipliers[unit] ?? 1))
 }
 
+export function parseMemoryPressureFreeBytes(output: string, totalMemBytes: number): number {
+	const match = /memory free percentage:\s*(\d+)%/i.exec(output)
+	if (!match) return 0
+	const pct = Math.min(100, Math.max(0, Number(match[1])))
+	return Math.round((totalMemBytes * pct) / 100)
+}
+
 export function readHostMemorySnapshot(
 	platform: NodeJS.Platform = process.platform,
 	runCmd: (cmd: string, args: string[]) => string = (cmd, args) =>
@@ -56,6 +63,14 @@ export function readHostMemorySnapshot(
 	if (platform === 'darwin') {
 		try {
 			const snap = parseVmStatOutput(runCmd('vm_stat', []), total)
+			try {
+				const pressureFree = parseMemoryPressureFreeBytes(runCmd('memory_pressure', []), total)
+				if (pressureFree > snap.availableMemBytes) {
+					snap.availableMemBytes = pressureFree
+				}
+			} catch {
+				// Keep vm_stat fallback if memory_pressure is unavailable.
+			}
 			try {
 				snap.swapUsedBytes = parseSysctlSwapUsedBytes(runCmd('sysctl', ['vm.swapusage']))
 			} catch {

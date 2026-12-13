@@ -239,8 +239,8 @@ export const BUILTIN_CATALOG: readonly CatalogModelSpec[] = [
 			port: 18183,
 			residency: 'exclusive',
 			idleUnloadSec: 300,
-			estResidentMb: 44000,
-			estPeakMb: 51000,
+			estResidentMb: 40000,
+			estPeakMb: 45000,
 			config: { hfHubOffline: true },
 		},
 		capabilities: {
