@@ -130,7 +130,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 
 def create_app(state: WorkerState) -> Any:
-    from fastapi import FastAPI, File, Form, UploadFile
+    from fastapi import FastAPI, Request
     from fastapi.responses import JSONResponse
 
     app = FastAPI(title="kiwy-mlx-whisper")
@@ -145,16 +145,18 @@ def create_app(state: WorkerState) -> Any:
             state.unload()
         return {"status": "unloaded"}
 
-    @app.post("/v1/audio/transcriptions")
-    async def transcriptions(
-        file: UploadFile = File(...),
-        model: str | None = Form(default=None),
-        weight_dir: str | None = Form(default=None),
-        language: str | None = Form(default=None),
-        prompt: str | None = Form(default=None),
-    ) -> JSONResponse:
-        suffix = Path(file.filename or "audio.wav").suffix or ".wav"
-        data = await file.read()
+    async def transcriptions(request: Request) -> JSONResponse:
+        form = await request.form()
+        upload = form.get("file")
+        if upload is None or not hasattr(upload, "read"):
+            return JSONResponse({"error": "missing file"}, status_code=400)
+        model = str(form.get("model") or "").strip() or None
+        weight_dir = str(form.get("weight_dir") or "").strip() or None
+        language = str(form.get("language") or "").strip() or None
+        prompt = str(form.get("prompt") or "").strip() or None
+        filename = getattr(upload, "filename", None) or "audio.wav"
+        suffix = Path(filename).suffix or ".wav"
+        data = await upload.read()
         tmp_path = ""
         try:
             with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
@@ -175,6 +177,9 @@ def create_app(state: WorkerState) -> Any:
         finally:
             if tmp_path and os.path.exists(tmp_path):
                 os.unlink(tmp_path)
+
+    transcriptions.__annotations__ = {"request": Request, "return": JSONResponse}
+    app.add_api_route("/v1/audio/transcriptions", transcriptions, methods=["POST"])
 
     return app
 

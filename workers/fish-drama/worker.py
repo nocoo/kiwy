@@ -181,7 +181,6 @@ def create_app(state: FishDramaState) -> Any:
             state.unload()
         return {"status": "unloaded"}
 
-    @app.post("/v1/audio/speech")
     async def speech(request: Request) -> Response:
         body = await request.json()
         async with state.lock:
@@ -191,6 +190,9 @@ def create_app(state: FishDramaState) -> Any:
             media_type="audio/wav",
             headers={"X-Decode-Ms": f"{decode_ms:.2f}"},
         )
+
+    speech.__annotations__ = {"request": Request, "return": Response}
+    app.add_api_route("/v1/audio/speech", speech, methods=["POST"])
 
     return app
 
