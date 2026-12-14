@@ -49,11 +49,27 @@ describe('L3 Integration: live Bun loopback server, OpenAI /v1/*, and zero path 
 		expect(modelsJson.object).toBe('list')
 		expect(modelsJson.data.some((m) => m.id === 'whisper-large-v3-turbo')).toBe(true)
 		expect(modelsJson.data.some((m) => m.id === 'stt/default')).toBe(true)
+		expect(modelsJson.data.some((m) => m.id === 'qwen3-forced-aligner-0.6b')).toBe(true)
+		expect(modelsJson.data.some((m) => m.id === 'alignment/default')).toBe(true)
 		expect(containsHostPathLeak(modelsJson, forbidden)).toBe(false)
 
 		const aliasRes = await fetch(`${running.baseUrl}/v1/models/stt/default`)
 		expect(aliasRes.status).toBe(200)
 		expect(containsHostPathLeak(await aliasRes.json(), forbidden)).toBe(false)
+
+		const alignAliasRes = await fetch(`${running.baseUrl}/v1/models/alignment/default`)
+		expect(alignAliasRes.status).toBe(200)
+		const alignAliasJson = (await alignAliasRes.json()) as {
+			id: string
+			kiwy: {
+				task: string
+				capabilities: { task: string; resolutionMs: number; maxDurationSec: number }
+			}
+		}
+		expect(alignAliasJson.kiwy.task).toBe('alignment')
+		expect(alignAliasJson.kiwy.capabilities.resolutionMs).toBe(80)
+		expect(alignAliasJson.kiwy.capabilities.maxDurationSec).toBe(300)
+		expect(containsHostPathLeak(alignAliasJson, forbidden)).toBe(false)
 	})
 
 	test('serves /v1/audio/transcriptions with honest warnings and records usage telemetry', async () => {
@@ -162,5 +178,88 @@ describe('L3 Integration: live Bun loopback server, OpenAI /v1/*, and zero path 
 		})
 		expect(rangeRes.status).toBe(206)
 		expect((await rangeRes.arrayBuffer()).byteLength).toBe(44)
+	})
+
+	test('serves /v1/audio/alignments with units & text modes, task guard, >300s guard, and usage telemetry', async () => {
+		const forbidden = getForbiddenHostRoots(running.app.paths)
+		const wav = createSyntheticWav({ durationMs: 1200, sampleRate: 16000 })
+
+		const unitsForm = new FormData()
+		unitsForm.append('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'sample.wav')
+		unitsForm.append('units', JSON.stringify(['hello', 'speedo', '世', '界']))
+		const unitsRes = await fetch(`${running.baseUrl}/v1/audio/alignments`, {
+			method: 'POST',
+			headers: {
+				Authorization: 'Bearer sk-ignored',
+				'X-Kiwy-Caller': 'speedo-align',
+			},
+			body: unitsForm,
+		})
+		expect(unitsRes.status).toBe(200)
+		expect(unitsRes.headers.get('X-Kiwy-Model')).toBe('qwen3-forced-aligner-0.6b')
+		expect(Number(unitsRes.headers.get('X-Decode-Ms'))).toBeGreaterThan(0)
+		const alignJson = (await unitsRes.json()) as {
+			task: string
+			model: string
+			duration: number
+			resolutionMs: number
+			speechOnsetMs: number | null
+			speechOffsetMs: number | null
+			words: Array<{ unit: string; startMs: number; endMs: number }>
+			diagnostics: {
+				unitCount: number
+				zeroDurationCount: number
+				clampedCount: number
+				monotonicRepaired: boolean
+				healthScore: number
+			}
+		}
+		expect(alignJson.task).toBe('align')
+		expect(alignJson.model).toBe('qwen3-forced-aligner-0.6b')
+		expect(alignJson.resolutionMs).toBe(80)
+		expect(alignJson.words.map((w) => w.unit)).toEqual(['hello', 'speedo', '世', '界'])
+		expect(alignJson.diagnostics.unitCount).toBe(4)
+		expect(alignJson.diagnostics.monotonicRepaired).toBe(false)
+		expect(alignJson.speechOnsetMs).toBeGreaterThanOrEqual(0)
+		expect(alignJson.speechOffsetMs).toBeGreaterThan(0)
+		expect(containsHostPathLeak(alignJson, forbidden)).toBe(false)
+
+		// Non-alignment model must return 400
+		const wrongModelForm = new FormData()
+		wrongModelForm.append('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 's.wav')
+		wrongModelForm.append('model', 'whisper-large-v3-turbo')
+		wrongModelForm.append('text', 'hello world')
+		const wrongModelRes = await fetch(`${running.baseUrl}/v1/audio/alignments`, {
+			method: 'POST',
+			body: wrongModelForm,
+		})
+		expect(wrongModelRes.status).toBe(400)
+		expect(((await wrongModelRes.json()) as { error: { code: string } }).error.code).toBe(
+			'invalid_model_task',
+		)
+
+		// >300s audio guard must return 400 audio_too_long
+		const longWav = createSyntheticWav({ durationMs: 301_000, sampleRate: 8000 })
+		const longForm = new FormData()
+		longForm.append('file', new Blob([new Uint8Array(longWav)], { type: 'audio/wav' }), 'long.wav')
+		longForm.append('units', JSON.stringify(['hello']))
+		const longRes = await fetch(`${running.baseUrl}/v1/audio/alignments`, {
+			method: 'POST',
+			body: longForm,
+		})
+		expect(longRes.status).toBe(400)
+		const longErr = (await longRes.json()) as { error: { code: string; maxDurationSec: number } }
+		expect(longErr.error.code).toBe('audio_too_long')
+		expect(longErr.error.maxDurationSec).toBe(300)
+
+		const usageRes = await fetch(`${running.baseUrl}/api/usage/events?caller=speedo-align`)
+		const usage = (await usageRes.json()) as {
+			events: Array<{ task: string; modelId: string; aliasUsed: string | null; status: string }>
+		}
+		expect(usage.events.length).toBe(1)
+		expect(usage.events[0]?.task).toBe('alignment')
+		expect(usage.events[0]?.modelId).toBe('qwen3-forced-aligner-0.6b')
+		expect(usage.events[0]?.aliasUsed).toBe('alignment/default')
+		expect(usage.events[0]?.status).toBe('ok')
 	})
 })

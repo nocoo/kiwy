@@ -13,7 +13,7 @@ Kiwy owns all local STT/TTS model weights under `~/.kiwy/weights/` and isolates 
 - **Runtimes (`~/.kiwy/runtimes/<runtime-id>/.venv`)**: Isolated Python 3.12 `uv` environments listening on `127.0.0.1:18180–18299`, spawned and supervised by the Bun TypeScript Control Plane.
 - **Residency policies**:
   - `pinned`: Lightweight STT runtime kept warm (e.g. `mlx-whisper` on `:18180`).
-  - `ondemand`: Started on first request and reaped after idle TTL (e.g. `mlx-audio-qwen3` on `:18181`, `mlx-audio-cohere` on `:18182`).
+  - `ondemand`: Started on first request and reaped after idle TTL (e.g. `mlx-audio-qwen3` on `:18181`, `mlx-audio-cohere` on `:18182`, `mlx-audio-aligner` on `:18184`).
   - `exclusive`: Heavy TTS runtime (`fish-drama` on `:18183`, ~44 GiB RAM) that evicts idle `ondemand` workers and checks macOS `memory_pressure` before launch.
 
 ## Daily Weight & Runtime Maintenance

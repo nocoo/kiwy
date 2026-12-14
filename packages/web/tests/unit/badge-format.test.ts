@@ -20,6 +20,7 @@ describe('badge-format ViewModel', () => {
 	test('normalizes labels to consistent casing', () => {
 		expect(formatTaskLabel('stt')).toBe('STT')
 		expect(formatTaskLabel('job_tts')).toBe('TTS')
+		expect(formatTaskLabel('alignment')).toBe('Alignment')
 		expect(formatTaskLabel('diarization')).toBe('Diarization')
 		expect(formatTaskLabel('audio_decision')).toBe('Audio Decision')
 		expect(formatRuntimeStatusLabel('ready')).toBe('Ready')
@@ -27,12 +28,14 @@ describe('badge-format ViewModel', () => {
 		expect(formatJobStatusLabel('postprocessing')).toBe('Post-processing')
 		expect(formatResidencyLabel('ondemand')).toBe('On Demand')
 		expect(formatDriverLabel('fish-drama')).toBe('Fish Drama')
+		expect(formatDriverLabel('mlx-audio-aligner')).toBe('MLX-Audio Aligner')
 		expect(formatAliasLabel(' stt/default ')).toBe('stt/default')
 	})
 
 	test('humanizes warnings, outcomes, revisions, and counts', () => {
 		expect(formatWarningLabel('prompt_ignored')).toBe('Prompt Ignored')
 		expect(formatWarningLabel('word_timestamps_unsupported')).toBe('No Word Timestamps')
+		expect(formatWarningLabel('text_ignored')).toBe('Text Ignored')
 		expect(formatWarningLabel('custom_thing')).toBe('Custom Thing')
 		expect(formatRequestOutcome('ok', 200)).toBe('200 OK')
 		expect(formatRequestOutcome('error', 500)).toBe('500 Error')

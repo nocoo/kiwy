@@ -35,6 +35,8 @@ describe('CLI runner and KiwyApp HTTP handlers (unit)', () => {
 
 		const models = await runCli(['models'], { homeDir, mockWorkers: true })
 		expect(models.stdout).toContain('whisper-large-v3-turbo')
+		expect(models.stdout).toContain('qwen3-forced-aligner-0.6b')
+		expect(models.stdout).toContain('alignment/default')
 
 		const weightsList = await runCli(['weights', 'list'], { homeDir, mockWorkers: true })
 		expect(weightsList.stdout).toContain('mock-whisper-turbo')
@@ -60,6 +62,7 @@ describe('CLI runner and KiwyApp HTTP handlers (unit)', () => {
 		const smokeAll = await runCli(['smoke', '--all'], { homeDir, mockWorkers: true })
 		expect(smokeAll.exitCode).toBe(0)
 		expect(smokeAll.stdout).toContain('fish-drama-3')
+		expect(smokeAll.stdout).toContain('qwen3-forced-aligner-0.6b')
 
 		const mig = await runCli(['migrate-legacy', '--dry-run'], {
 			homeDir,
@@ -299,6 +302,156 @@ describe('CLI runner and KiwyApp HTTP handlers (unit)', () => {
 			)
 			expect(mp3Res.status).toBe(200)
 			expect(mp3Res.headers.get('Content-Type')).toBe('audio/mpeg')
+
+			// Forced alignment: units, text, warnings, non-alignment guard, >300s guard & runtime smoke
+			const alignUnitsForm = new FormData()
+			alignUnitsForm.append('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'u.wav')
+			alignUnitsForm.append('units', JSON.stringify(['hello', '世', '界']))
+			alignUnitsForm.append('text', 'ignored fallback')
+			const alignUnitsRes = await app.handleRequest(
+				new Request('http://127.0.0.1/v1/audio/alignments', {
+					method: 'POST',
+					headers: { 'X-Kiwy-Caller': 'speedo-align' },
+					body: alignUnitsForm,
+				}),
+			)
+			expect(alignUnitsRes.status).toBe(200)
+			expect(alignUnitsRes.headers.get('X-Kiwy-Warnings')).toBe('text_ignored')
+			expect(alignUnitsRes.headers.get('X-Kiwy-Model')).toBe('qwen3-forced-aligner-0.6b')
+			const alignUnitsBody = (await alignUnitsRes.json()) as {
+				task: string
+				words: Array<{ unit: string }>
+				diagnostics: { unitCount: number }
+			}
+			expect(alignUnitsBody.task).toBe('align')
+			expect(alignUnitsBody.words.map((w) => w.unit)).toEqual(['hello', '世', '界'])
+			expect(alignUnitsBody.diagnostics.unitCount).toBe(3)
+
+			const alignTextForm = new FormData()
+			alignTextForm.append('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 't.wav')
+			alignTextForm.append('model', 'qwen3-forced-aligner-0.6b')
+			alignTextForm.append('text', 'hello 世界')
+			alignTextForm.append('language', 'zh')
+			const alignTextRes = await app.handleRequest(
+				new Request('http://127.0.0.1/v1/audio/alignments', {
+					method: 'POST',
+					body: alignTextForm,
+				}),
+			)
+			expect(alignTextRes.status).toBe(200)
+
+			// Validation errors: missing file, missing units/text, unknown model, non-alignment model, invalid units, >300s
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/audio/alignments', {
+							method: 'POST',
+							body: new FormData(),
+						}),
+					)
+				).status,
+			).toBe(400)
+
+			const missingTextForm = new FormData()
+			missingTextForm.append(
+				'file',
+				new Blob([new Uint8Array(wav)], { type: 'audio/wav' }),
+				'm.wav',
+			)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/audio/alignments', {
+							method: 'POST',
+							body: missingTextForm,
+						}),
+					)
+				).status,
+			).toBe(400)
+
+			const badModelForm = new FormData()
+			badModelForm.append('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'b.wav')
+			badModelForm.append('model', 'does-not-exist')
+			badModelForm.append('text', 'hi')
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/audio/alignments', {
+							method: 'POST',
+							body: badModelForm,
+						}),
+					)
+				).status,
+			).toBe(404)
+
+			const wrongTaskForm = new FormData()
+			wrongTaskForm.append('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'w.wav')
+			wrongTaskForm.append('model', 'stt/default')
+			wrongTaskForm.append('text', 'hi')
+			const wrongTaskRes = await app.handleRequest(
+				new Request('http://127.0.0.1/v1/audio/alignments', {
+					method: 'POST',
+					body: wrongTaskForm,
+				}),
+			)
+			expect(wrongTaskRes.status).toBe(400)
+			expect(((await wrongTaskRes.json()) as { error: { code: string } }).error.code).toBe(
+				'invalid_model_task',
+			)
+
+			const badUnitsForm = new FormData()
+			badUnitsForm.append('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'u.wav')
+			badUnitsForm.append('units', 'not-json')
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/audio/alignments', {
+							method: 'POST',
+							body: badUnitsForm,
+						}),
+					)
+				).status,
+			).toBe(400)
+
+			const emptyTextForm = new FormData()
+			emptyTextForm.append('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'e.wav')
+			emptyTextForm.append('text', '!!!')
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/audio/alignments', {
+							method: 'POST',
+							body: emptyTextForm,
+						}),
+					)
+				).status,
+			).toBe(400)
+
+			const longWav = createSyntheticWav({ durationMs: 301_000, sampleRate: 8000 })
+			const longForm = new FormData()
+			longForm.append(
+				'file',
+				new Blob([new Uint8Array(longWav)], { type: 'audio/wav' }),
+				'long.wav',
+			)
+			longForm.append('units', '["hello"]')
+			const longRes = await app.handleRequest(
+				new Request('http://127.0.0.1/v1/audio/alignments', { method: 'POST', body: longForm }),
+			)
+			expect(longRes.status).toBe(400)
+			const longErr = (await longRes.json()) as {
+				error: { code: string; maxDurationSec: number }
+			}
+			expect(longErr.error.code).toBe('audio_too_long')
+			expect(longErr.error.maxDurationSec).toBe(300)
+
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/api/runtimes/mock-align-rt/smoke', { method: 'POST' }),
+					)
+				).status,
+			).toBe(200)
 
 			// Voices upload + Range audio + auto-transcribe + patch + delete
 			const vForm = new FormData()

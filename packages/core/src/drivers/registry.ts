@@ -2,6 +2,7 @@ import type { DriverKind } from '@kiwy/shared'
 import {
 	type FetchLike,
 	FishDramaDriver,
+	MlxAudioAlignerDriver,
 	MlxAudioSttDriver,
 	MlxAudioTtsDriver,
 	MlxWhisperDriver,
@@ -19,6 +20,7 @@ export class DriverRegistry {
 		this.drivers = {
 			'mlx-whisper': new MlxWhisperDriver(fetchFn),
 			'mlx-audio-stt': new MlxAudioSttDriver(fetchFn),
+			'mlx-audio-aligner': new MlxAudioAlignerDriver(fetchFn),
 			'fish-drama': new FishDramaDriver(fetchFn),
 			'mlx-audio-tts': new MlxAudioTtsDriver(fetchFn),
 			mock: new MockRuntimeDriver(),

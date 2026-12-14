@@ -1,19 +1,23 @@
 import { describe, expect, test } from 'bun:test'
 import { createSyntheticWav } from '../../src/audio/wav.ts'
+import { BUILTIN_CATALOG, findCatalogSpecByAssetId } from '../../src/catalog.ts'
 import type { ModelRow, RuntimeRow } from '../../src/db/database.ts'
 import {
 	FishDramaDriver,
+	MlxAudioAlignerDriver,
 	MlxAudioSttDriver,
 	MlxAudioTtsDriver,
 	MlxWhisperDriver,
 } from '../../src/drivers/http-drivers.ts'
 import { DriverRegistry } from '../../src/drivers/registry.ts'
 import {
+	WorkerHttpError,
 	estimateTokenCount,
 	evaluateSttWarnings,
 	formatSrt,
 	formatVtt,
 	normalizeSttLanguage,
+	parseAlignmentUnits,
 } from '../../src/drivers/types.ts'
 import { resolveKiwyHome } from '../../src/home.ts'
 import {
@@ -274,8 +278,172 @@ describe('Drivers, capability helpers, and host memory parsers', () => {
 
 		const realReg = new DriverRegistry({ forceMock: false })
 		expect(realReg.resolve('mlx-whisper').kind).toBe('mlx-whisper')
+		expect(realReg.resolve('mlx-audio-aligner').kind).toBe('mlx-audio-aligner')
 		const mockReg = new DriverRegistry({ forceMock: true })
 		expect(mockReg.resolve('mlx-whisper').kind).toBe('mock')
+		expect(mockReg.resolve('mlx-audio-aligner').kind).toBe('mock')
+
+		// Alignment units parsing, MlxAudioAlignerDriver HTTP contract & catalog invariants
+		expect(parseAlignmentUnits('["hello","世","界"]')).toEqual(['hello', '世', '界'])
+		expect(() => parseAlignmentUnits('{bad')).toThrow(WorkerHttpError)
+		expect(() => parseAlignmentUnits('[]')).toThrow(WorkerHttpError)
+		expect(() => parseAlignmentUnits('["  "]')).toThrow(WorkerHttpError)
+		expect(() => parseAlignmentUnits('["ok","<timestamp>"]')).toThrow(WorkerHttpError)
+
+		const alignSpec = findCatalogSpecByAssetId('mlx-qwen3-forced-aligner-0.6b-bf16')
+		expect(alignSpec?.modelId).toBe('qwen3-forced-aligner-0.6b')
+		expect(alignSpec?.runtime.id).toBe('mlx-audio-aligner')
+		expect(alignSpec?.runtime.port).toBe(18184)
+		expect(alignSpec?.defaultAliases).toEqual(['alignment/default'])
+		const qwenAsrSpec = BUILTIN_CATALOG.find((m) => m.modelId === 'qwen3-asr-1.7b')
+		expect(qwenAsrSpec?.capabilities.task).toBe('stt')
+		if (qwenAsrSpec?.capabilities.task === 'stt') {
+			expect(qwenAsrSpec.capabilities.wordTimestamps).toBe(false)
+		}
+
+		const sampleAlignRuntime: RuntimeRow = {
+			...sampleRuntime,
+			id: 'mlx-audio-aligner',
+			driver: 'mlx-audio-aligner',
+			kind: 'alignment',
+			venvRelPath: 'mlx-audio-aligner',
+			port: 18184,
+		}
+		const sampleAlignModel: ModelRow = {
+			...sampleSttModel,
+			id: 'qwen3-forced-aligner-0.6b',
+			task: 'alignment',
+			family: 'Qwen3-ForcedAligner',
+			vendor: 'qwen',
+			runtimeId: 'mlx-audio-aligner',
+			upstreamModelRef: 'qwen3-forced-aligner-0.6b',
+			capabilities: {
+				task: 'alignment',
+				resolutionMs: 80,
+				maxDurationSec: 300,
+				supportsPretokenizedUnits: true,
+				languages: ['zh', 'en', 'yue', 'ja', 'ko', 'fr', 'de', 'es', 'pt', 'ru', 'it'],
+			},
+		}
+
+		const alignDriver = new MlxAudioAlignerDriver(async (url, init) => {
+			if (String(url).endsWith('/internal/unload')) {
+				return new Response(null, { status: 204 })
+			}
+			expect(String(url)).toContain('/v1/audio/alignments')
+			expect(init?.method).toBe('POST')
+			return new Response(
+				JSON.stringify({
+					task: 'align',
+					model: 'qwen3-forced-aligner-0.6b',
+					duration: 1.2,
+					resolutionMs: 80,
+					speechOnsetMs: 80,
+					speechOffsetMs: 960,
+					words: [{ unit: 'hello', startMs: 80, endMs: 960 }],
+					diagnostics: {
+						unitCount: 1,
+						zeroDurationCount: 0,
+						clampedCount: 0,
+						monotonicRepaired: false,
+						healthScore: 1,
+					},
+				}),
+				{ status: 200, headers: { 'X-Decode-Ms': '21.5' } },
+			)
+		})
+		const alignLaunch = alignDriver.buildLaunchSpec({
+			paths,
+			repoRoot,
+			runtime: sampleAlignRuntime,
+			primaryModel: sampleAlignModel,
+			weightAbsDir: '/tmp/aligner',
+		})
+		expect(alignLaunch.command).toContain('uv')
+		expect(alignLaunch.env.UV_PROJECT_ENVIRONMENT).toContain('runtimes/mlx-audio-aligner/.venv')
+
+		const alignRes = await alignDriver.align(
+			{
+				audioBytes: wav,
+				filename: 'a.wav',
+				mimeType: 'audio/wav',
+				units: ['hello'],
+				language: 'en',
+			},
+			{
+				runtime: sampleAlignRuntime,
+				model: sampleAlignModel,
+				weightAbsDir: '/tmp/aligner',
+				baseUrl: 'http://127.0.0.1:18184',
+			},
+		)
+		expect(alignRes.decodeMs).toBe(21.5)
+		expect(alignRes.words).toEqual([{ unit: 'hello', startMs: 80, endMs: 960 }])
+		expect(alignRes.diagnostics.healthScore).toBe(1)
+
+		const alignTextRes = await alignDriver.align(
+			{
+				audioBytes: wav,
+				filename: 'a.wav',
+				mimeType: 'audio/wav',
+				text: 'hello',
+			},
+			{
+				runtime: sampleAlignRuntime,
+				model: sampleAlignModel,
+				weightAbsDir: '/tmp/aligner',
+				baseUrl: 'http://127.0.0.1:18184',
+			},
+		)
+		expect(alignTextRes.speechOnsetMs).toBe(80)
+		await alignDriver.unload({
+			runtime: sampleAlignRuntime,
+			model: sampleAlignModel,
+			weightAbsDir: '/tmp/aligner',
+			baseUrl: 'http://127.0.0.1:18184',
+		})
+
+		const alignStructErrDriver = new MlxAudioAlignerDriver(
+			async () =>
+				new Response(
+					JSON.stringify({
+						error: { code: 'audio_too_long', message: 'too long', maxDurationSec: 300 },
+					}),
+					{ status: 400 },
+				),
+		)
+		try {
+			await alignStructErrDriver.align(
+				{ audioBytes: wav, filename: 'a.wav', mimeType: 'audio/wav', units: ['hello'] },
+				{
+					runtime: sampleAlignRuntime,
+					model: sampleAlignModel,
+					weightAbsDir: '/tmp/aligner',
+					baseUrl: 'http://127.0.0.1:18184',
+				},
+			)
+			throw new Error('expected error')
+		} catch (err) {
+			expect(err).toBeInstanceOf(WorkerHttpError)
+			expect((err as WorkerHttpError).httpStatus).toBe(400)
+			expect((err as WorkerHttpError).code).toBe('audio_too_long')
+			expect((err as WorkerHttpError).extra).toEqual({ maxDurationSec: 300 })
+		}
+
+		const alignPlainErrDriver = new MlxAudioAlignerDriver(
+			async () => new Response('worker crashed', { status: 500 }),
+		)
+		await expect(
+			alignPlainErrDriver.align(
+				{ audioBytes: wav, filename: 'a.wav', mimeType: 'audio/wav', units: ['hello'] },
+				{
+					runtime: sampleAlignRuntime,
+					model: sampleAlignModel,
+					weightAbsDir: '/tmp/aligner',
+					baseUrl: 'http://127.0.0.1:18184',
+				},
+			),
+		).rejects.toThrow('Worker alignment failed (500)')
 	})
 
 	test('parses macOS vm_stat and sysctl swap usage cleanly', () => {

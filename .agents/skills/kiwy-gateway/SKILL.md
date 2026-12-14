@@ -11,7 +11,7 @@ Kiwy is a local-only, loopback (`127.0.0.1`) OpenAI-compatible STT & TTS gateway
 
 | Surface | URL | Purpose |
 | --- | --- | --- |
-| OpenAI Data Plane | `http://127.0.0.1:37070/v1` | `/v1/models`, `/v1/audio/transcriptions`, `/v1/audio/speech` |
+| OpenAI Data Plane | `http://127.0.0.1:37070/v1` | `/v1/models`, `/v1/audio/transcriptions`, `/v1/audio/speech`, `/v1/audio/alignments` |
 | Control Plane & Jobs | `http://127.0.0.1:37070/api` | `/api/live`, `/api/voices/*`, `/api/jobs/tts`, `/api/weights/*`, `/api/usage/*` |
 | Web Dashboard | `https://kiwy.dev.hexly.ai` (`:7070`) | Storage accounting, models, playground, voices, jobs, usage |
 
@@ -84,7 +84,21 @@ curl -sf -o master.wav http://127.0.0.1:37070/api/jobs/<job_id>/artifacts/master
 curl -sf http://127.0.0.1:37070/api/jobs/<job_id>/artifacts/verify.json | jq .
 ```
 
-### 4. Reference Voices (`/api/voices`)
+### 4. Forced Alignment (`POST /v1/audio/alignments`)
+
+```sh
+curl -sf -X POST http://127.0.0.1:37070/v1/audio/alignments \
+  -H "X-Kiwy-Caller: speedo" \
+  -F "file=@sample.wav" \
+  -F "model=alignment/default" \
+  -F 'units=["hello","speedo","世","界"]'
+```
+
+- Logical alias `alignment/default` resolves to `qwen3-forced-aligner-0.6b` (`resolutionMs: 80`, `maxDurationSec: 300`, `supportsPretokenizedUnits: true`).
+- Pass `units` (JSON `string[]`) to bypass language-specific tokenizers (essential for Japanese/Korean and Speedo MER units) and guarantee strict 1:1 output order; or pass `text` (+ optional `language`) for built-in tokenization.
+- Audio longer than `300s` returns `400 audio_too_long` (`maxDurationSec: 300`) instead of silently truncating.
+
+### 5. Reference Voices (`/api/voices`)
 
 - List voices: `GET /api/voices` (currently `lizheng`, `liufei`, `shuangkuaisisi`, `longlangmoyue`, `longyingdielin`).
 - Upload WAV via `POST /api/voices`, auto-draft transcript via `POST /api/voices/:id/transcribe` (uses local STT), and verify in `https://kiwy.dev.hexly.ai/voices` to lock SHA-256 integrity.

@@ -201,6 +201,7 @@ export function ModelsView({
 								{ value: 'all', label: 'All' },
 								{ value: 'stt', label: 'STT' },
 								{ value: 'tts', label: 'TTS' },
+								{ value: 'alignment', label: 'Alignment' },
 							]}
 						/>
 						<Select
@@ -385,7 +386,7 @@ export function ModelsView({
 				<LayerCard>
 					<CardHeading
 						title="Logical Aliases"
-						description="Stable names for downstream apps, e.g. stt/default and tts/default."
+						description="Stable names for downstream apps, e.g. stt/default, tts/default, and alignment/default."
 					/>
 					<LayerCard.Body className="space-y-2">
 						{aliases.map((alias) => (

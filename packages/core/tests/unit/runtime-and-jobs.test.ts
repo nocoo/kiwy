@@ -130,7 +130,7 @@ describe('RuntimeManager and JobManager', () => {
 		availMb = 10_000
 		const restarted = await manager.restartRuntime('mock-stt-rt')
 		expect(restarted.status).toBe('ready')
-		expect(manager.listPublicRuntimes().length).toBe(3)
+		expect(manager.listPublicRuntimes().length).toBe(4)
 		await manager.stopAll()
 		expect(manager.getRuntimeStatus('mock-stt-rt')).toBe('stopped')
 	})
@@ -213,9 +213,9 @@ describe('RuntimeManager and JobManager', () => {
 				},
 				probeHealth: async () => {
 					healthCalls += 1
-					return healthCalls >= 2
-						? { ok: true, loadedModels: ['ext-whisper'], vramMb: 900 }
-						: { ok: false }
+					if (healthCalls === 1) return { ok: false }
+					if (healthCalls === 2) return { ok: true, loadedModels: [], vramMb: 0 }
+					return { ok: true, loadedModels: ['ext-whisper'], vramMb: 900 }
 				},
 			},
 		)
@@ -223,7 +223,12 @@ describe('RuntimeManager and JobManager', () => {
 		const started = await manager.startRuntime('ext-rt')
 		expect(started.status).toBe('ready')
 		expect(started.pid).toBe(42424)
-		expect(started.vramMb).toBe(900)
+		expect(started.vramMb).toBe(0)
+
+		const extModel = db.getModel('ext-whisper')
+		if (!extModel) throw new Error('missing ext-whisper')
+		await manager.executeOnModel(extModel, async () => 'done')
+		expect(manager.listPublicRuntimes().find((r) => r.id === 'ext-rt')?.vramMb).toBe(900)
 		await manager.stopRuntime('ext-rt')
 		expect(killed).toBe(true)
 

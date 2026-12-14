@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { ModelCapabilities, RuntimeResidency } from '@kiwy/shared'
+import type { ModelCapabilities, RuntimeKind, RuntimeResidency } from '@kiwy/shared'
 import { createSyntheticWav, parseWavBuffer } from './audio/wav.ts'
 import type { KiwyDatabase, ModelRow, RuntimeRow, WeightAssetRow } from './db/database.ts'
 import type { KiwyHomePaths } from './home.ts'
@@ -10,7 +10,7 @@ export interface CatalogModelSpec {
 	assetId: string
 	modelId: string
 	displayName: string
-	task: 'stt' | 'tts'
+	task: 'stt' | 'tts' | 'alignment'
 	family: string
 	vendor: string
 	sourceRepo: string
@@ -20,8 +20,8 @@ export interface CatalogModelSpec {
 	runtime: {
 		id: string
 		displayName: string
-		driver: 'mlx-whisper' | 'mlx-audio-stt' | 'fish-drama' | 'mlx-audio-tts'
-		kind: 'stt' | 'tts' | 'both'
+		driver: 'mlx-whisper' | 'mlx-audio-stt' | 'mlx-audio-aligner' | 'fish-drama' | 'mlx-audio-tts'
+		kind: RuntimeKind
 		port: number
 		residency: RuntimeResidency
 		idleUnloadSec: number
@@ -259,6 +259,39 @@ export const BUILTIN_CATALOG: readonly CatalogModelSpec[] = [
 		defaults: { responseFormat: 'wav', speed: 1.0 },
 		defaultAliases: ['tts/default'],
 	},
+	{
+		assetId: 'mlx-qwen3-forced-aligner-0.6b-bf16',
+		modelId: 'qwen3-forced-aligner-0.6b',
+		displayName: 'Qwen3-ForcedAligner 0.6B (bf16 MLX)',
+		task: 'alignment',
+		family: 'Qwen3-ForcedAligner',
+		vendor: 'qwen',
+		sourceRepo: 'mlx-community/Qwen3-ForcedAligner-0.6B-bf16',
+		quantization: 'bf16',
+		license: 'Apache-2.0',
+		upstreamModelRef: 'qwen3-forced-aligner-0.6b',
+		runtime: {
+			id: 'mlx-audio-aligner',
+			displayName: 'MLX-Audio Forced Aligner Worker',
+			driver: 'mlx-audio-aligner',
+			kind: 'alignment',
+			port: 18184,
+			residency: 'ondemand',
+			idleUnloadSec: 600,
+			estResidentMb: 1500,
+			estPeakMb: 2400,
+			config: { alignerFamily: 'qwen3-forced-aligner' },
+		},
+		capabilities: {
+			task: 'alignment',
+			resolutionMs: 80,
+			maxDurationSec: 300,
+			supportsPretokenizedUnits: true,
+			languages: ['zh', 'en', 'yue', 'ja', 'ko', 'fr', 'de', 'es', 'pt', 'ru', 'it'],
+		},
+		defaults: {},
+		defaultAliases: ['alignment/default'],
+	},
 ]
 
 export function findCatalogSpecByAssetId(assetId: string): CatalogModelSpec | undefined {
@@ -299,6 +332,14 @@ export function seedMockCatalog(paths: KiwyHomePaths, db: KiwyDatabase): void {
 			quantization: '8bit',
 			license: 'Fish-Audio-Community',
 			payload: 'mock-weight-fish-drama-v1-padded-payload'.repeat(64),
+		},
+		{
+			id: 'mock-qwen3-forced-aligner',
+			displayName: 'Qwen3-ForcedAligner 0.6B (Mock)',
+			sourceRepo: 'mlx-community/Qwen3-ForcedAligner-0.6B-bf16',
+			quantization: 'bf16',
+			license: 'Apache-2.0',
+			payload: 'mock-weight-qwen3-forced-aligner-v1'.repeat(16),
 		},
 	]
 
@@ -366,6 +407,23 @@ export function seedMockCatalog(paths: KiwyHomePaths, db: KiwyDatabase): void {
 			idleUnloadSec: 300,
 			estResidentMb: 2048,
 			estPeakMb: 4096,
+			config: {},
+			enabled: true,
+			createdAt: now,
+			updatedAt: now,
+		},
+		{
+			id: 'mock-align-rt',
+			displayName: 'Mock MLX Forced Aligner Runtime',
+			driver: 'mock',
+			kind: 'alignment',
+			venvRelPath: 'mock-align-rt',
+			host: '127.0.0.1',
+			port: 18192,
+			residency: 'ondemand',
+			idleUnloadSec: 600,
+			estResidentMb: 512,
+			estPeakMb: 1024,
 			config: {},
 			enabled: true,
 			createdAt: now,
@@ -454,6 +512,27 @@ export function seedMockCatalog(paths: KiwyHomePaths, db: KiwyDatabase): void {
 			createdAt: now,
 			updatedAt: now,
 		},
+		{
+			id: 'qwen3-forced-aligner-0.6b',
+			displayName: 'Qwen3-ForcedAligner 0.6B (bf16 MLX)',
+			task: 'alignment',
+			family: 'Qwen3-ForcedAligner',
+			vendor: 'qwen',
+			runtimeId: 'mock-align-rt',
+			weightAssetId: 'mock-qwen3-forced-aligner',
+			upstreamModelRef: 'qwen3-forced-aligner-0.6b',
+			capabilities: {
+				task: 'alignment',
+				resolutionMs: 80,
+				maxDurationSec: 300,
+				supportsPretokenizedUnits: true,
+				languages: ['zh', 'en', 'yue', 'ja', 'ko', 'fr', 'de', 'es', 'pt', 'ru', 'it'],
+			},
+			defaults: {},
+			enabled: true,
+			createdAt: now,
+			updatedAt: now,
+		},
 	]
 	for (const model of models) {
 		db.upsertModel(model)
@@ -462,6 +541,7 @@ export function seedMockCatalog(paths: KiwyHomePaths, db: KiwyDatabase): void {
 	db.setAlias('stt/default', 'whisper-large-v3-turbo', 'Default local STT model')
 	db.setAlias('stt/fast', 'cohere-transcribe-2.0', 'Fast local multilingual STT')
 	db.setAlias('tts/default', 'fish-drama-3', 'Default local expressive TTS')
+	db.setAlias('alignment/default', 'qwen3-forced-aligner-0.6b', 'Default local forced aligner')
 
 	const wavBytes = createSyntheticWav({
 		durationMs: 1200,

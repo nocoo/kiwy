@@ -1,4 +1,10 @@
-import type { DriverKind, OpenAiWordTiming, SttCapabilities } from '@kiwy/shared'
+import type {
+	AlignmentDiagnostics,
+	AlignmentWordTiming,
+	DriverKind,
+	OpenAiWordTiming,
+	SttCapabilities,
+} from '@kiwy/shared'
 import type { ModelRow, RuntimeRow } from '../db/database.ts'
 import type { KiwyHomePaths } from '../home.ts'
 
@@ -61,12 +67,51 @@ export interface NormalizedTtsResult {
 	warnings: string[]
 }
 
+export interface NormalizedAlignmentRequest {
+	audioBytes: Uint8Array
+	filename: string
+	mimeType: string
+	units?: string[]
+	text?: string
+	language?: string
+}
+
+export interface NormalizedAlignmentResult {
+	model: string
+	durationSec: number
+	resolutionMs: number
+	speechOnsetMs: number | null
+	speechOffsetMs: number | null
+	words: AlignmentWordTiming[]
+	diagnostics: AlignmentDiagnostics
+	decodeMs: number
+	warnings: string[]
+}
+
+export class WorkerHttpError extends Error {
+	readonly httpStatus: number
+	readonly code: string
+	readonly extra?: Record<string, unknown>
+
+	constructor(httpStatus: number, code: string, message: string, extra?: Record<string, unknown>) {
+		super(message)
+		this.name = 'WorkerHttpError'
+		this.httpStatus = httpStatus
+		this.code = code
+		this.extra = extra
+	}
+}
+
 export interface RuntimeDriver {
 	readonly kind: DriverKind
 	readonly inProcess?: boolean
 	buildLaunchSpec(ctx: DriverLaunchContext): WorkerLaunchSpec
 	transcribe?(req: NormalizedSttRequest, ctx: DriverCallContext): Promise<NormalizedSttResult>
 	synthesize?(req: NormalizedTtsRequest, ctx: DriverCallContext): Promise<NormalizedTtsResult>
+	align?(
+		req: NormalizedAlignmentRequest,
+		ctx: DriverCallContext,
+	): Promise<NormalizedAlignmentResult>
 	unload?(ctx: DriverCallContext): Promise<void>
 }
 
@@ -149,4 +194,41 @@ export function formatVtt(result: NormalizedSttResult): string {
 	const start = result.words[0]?.start ?? 0
 	const end = result.words[result.words.length - 1]?.end ?? Math.max(0.5, result.durationSec)
 	return `WEBVTT\n\n${formatTimestamp(start, '.')} --> ${formatTimestamp(end, '.')}\n${result.text}\n`
+}
+
+const RESERVED_ALIGNMENT_TOKENS = [
+	'<timestamp>',
+	'<|audio_start|>',
+	'<|audio_pad|>',
+	'<|audio_end|>',
+] as const
+
+export function parseAlignmentUnits(raw: string): string[] {
+	let parsed: unknown
+	try {
+		parsed = JSON.parse(raw)
+	} catch {
+		throw new WorkerHttpError(400, 'invalid_units', 'units must be a valid JSON string array')
+	}
+	if (!Array.isArray(parsed) || parsed.length === 0) {
+		throw new WorkerHttpError(400, 'invalid_units', 'units must be a non-empty JSON string array')
+	}
+	const units: string[] = []
+	for (let i = 0; i < parsed.length; i += 1) {
+		const item = parsed[i]
+		if (typeof item !== 'string' || !item.trim()) {
+			throw new WorkerHttpError(400, 'invalid_units', `units[${i}] must be a non-empty string`)
+		}
+		for (const token of RESERVED_ALIGNMENT_TOKENS) {
+			if (item.includes(token)) {
+				throw new WorkerHttpError(
+					400,
+					'invalid_units',
+					`units[${i}] must not contain reserved token '${token}'`,
+				)
+			}
+		}
+		units.push(item)
+	}
+	return units
 }

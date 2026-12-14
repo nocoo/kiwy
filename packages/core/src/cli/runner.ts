@@ -31,7 +31,7 @@ export async function runCli(args: string[], options: RunCliOptions = {}): Promi
 
 	if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') {
 		out.push(
-			`kiwy v${getKiwyVersion()} — Local STT & TTS self-hosted model manager and gateway`,
+			`kiwy v${getKiwyVersion()} — Local STT, TTS & Alignment self-hosted model manager and gateway`,
 			'',
 			'Usage:',
 			'  kiwy --version',
@@ -87,9 +87,18 @@ export async function runCli(args: string[], options: RunCliOptions = {}): Promi
 	try {
 		if (cmd === 'status') {
 			const disk = computeDiskBreakdown(app.paths)
+			const models = app.db.listModels()
+			const taskCounts = new Map<string, number>()
+			for (const m of models) {
+				taskCounts.set(m.task, (taskCounts.get(m.task) ?? 0) + 1)
+			}
+			const breakdown =
+				taskCounts.size > 0
+					? ` (${[...taskCounts.entries()].map(([t, n]) => `${t}=${n}`).join(', ')})`
+					: ''
 			out.push(
 				`Kiwy v${app.version}`,
-				`Models:   ${app.db.listModels().length}`,
+				`Models:   ${models.length}${breakdown}`,
 				`Weights:  ${app.db.listWeightAssets().length} (${formatBytes(disk.weightsBytes)})`,
 				`Voices:   ${app.db.listVoiceProfiles().length} (${formatBytes(disk.voicesBytes)})`,
 				`Reclaim:  ${formatBytes(disk.reclaimableBytes)} (orphans=${disk.orphanBlobsCount}, staging=${disk.stagingCount})`,

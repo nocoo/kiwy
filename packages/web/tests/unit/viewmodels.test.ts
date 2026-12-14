@@ -119,6 +119,44 @@ const sampleTts: PublicModel = {
 	},
 }
 
+const sampleAlignment: PublicModel = {
+	id: 'qwen3-forced-aligner-0.6b',
+	displayName: 'Qwen3-ForcedAligner 0.6B (bf16 MLX)',
+	task: 'alignment',
+	family: 'Qwen3-ForcedAligner',
+	vendor: 'qwen',
+	runtimeId: 'mlx-audio-aligner',
+	weightAssetId: 'w-aligner',
+	upstreamModelRef: 'qwen3-forced-aligner-0.6b',
+	capabilities: {
+		task: 'alignment',
+		resolutionMs: 80,
+		maxDurationSec: 300,
+		supportsPretokenizedUnits: true,
+		languages: ['zh', 'en', 'yue', 'ja', 'ko', 'fr', 'de', 'es', 'pt', 'ru', 'it'],
+	},
+	defaults: {},
+	enabled: true,
+	aliases: ['alignment/default'],
+	runtimeStatus: 'stopped',
+	sizeBytes: 1_200_000_000,
+	license: 'Apache-2.0',
+	quantization: 'bf16',
+	activeRevision: 'rev1',
+	latestRemoteRevision: null,
+	usage: {
+		modelId: 'qwen3-forced-aligner-0.6b',
+		totalCalls: 0,
+		okCalls: 0,
+		errorCalls: 0,
+		totalAudioDurationMs: 0,
+		avgDecodeMs: null,
+		avgRtfx: null,
+		lastUsedAt: null,
+		callsLast30Days: 0,
+	},
+}
+
 describe('Web MVVM zero-DOM ViewModels', () => {
 	test('resolves routes and metadata cleanly', () => {
 		expect(KIWY_ROUTES.length).toBe(6)
@@ -225,6 +263,33 @@ describe('Web MVVM zero-DOM ViewModels', () => {
 				nowMs,
 			).map((m) => m.id),
 		).toEqual(['fish-drama-3'])
+
+		expect(
+			filterAndSortModels(
+				[sampleStt, sampleTts, sampleAlignment],
+				{ task: 'alignment', query: 'aligner', coldOnly: false, sortBy: 'name' },
+				nowMs,
+			).map((m) => m.id),
+		).toEqual(['qwen3-forced-aligner-0.6b'])
+
+		expect(summarizeCapabilities(sampleAlignment)).toEqual([
+			{ label: '80 ms Grid', tone: 'neutral' },
+			{ label: 'Max 300s', tone: 'neutral' },
+			{ label: 'Pretokenized Units', tone: 'success' },
+			{ label: '11 Languages', tone: 'info' },
+		])
+		expect(
+			summarizeCapabilities({
+				...sampleAlignment,
+				capabilities: {
+					task: 'alignment',
+					resolutionMs: 80,
+					maxDurationSec: 300,
+					supportsPretokenizedUnits: false,
+					languages: ['en'],
+				},
+			}),
+		).toContainEqual({ label: 'Text Only', tone: 'neutral' })
 
 		expect(summarizeCapabilities(sampleStt)).toEqual([
 			{ label: 'Batch Only', tone: 'neutral' },

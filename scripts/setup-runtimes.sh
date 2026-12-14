@@ -43,6 +43,14 @@ if [ "$target" = "all" ] || [ "$target" = "mlx-audio-cohere" ]; then
 		"python-multipart>=0.0.12"
 fi
 
+if [ "$target" = "all" ] || [ "$target" = "mlx-audio-aligner" ]; then
+	provision_venv "mlx-audio-aligner" \
+		"mlx-audio>=0.2.0" \
+		"fastapi>=0.115.0" \
+		"uvicorn>=0.32.0" \
+		"python-multipart>=0.0.12"
+fi
+
 if [ "$target" = "all" ] || [ "$target" = "fish-drama" ]; then
 	provision_venv "fish-drama" \
 		"mlx-audio==0.6.3" \

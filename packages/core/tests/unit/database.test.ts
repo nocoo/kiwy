@@ -38,10 +38,10 @@ describe('KiwyDatabase and home path isolation', () => {
 		expect(getForbiddenHostRoots(paths)).toContain(paths.weightsDir)
 
 		seedMockCatalog(paths, db)
-		expect(db.listWeightAssets().length).toBe(3)
-		expect(db.listRuntimes().length).toBe(2)
-		expect(db.listModels().length).toBe(3)
-		expect(db.listAliases().length).toBe(3)
+		expect(db.listWeightAssets().length).toBe(4)
+		expect(db.listRuntimes().length).toBe(3)
+		expect(db.listModels().length).toBe(4)
+		expect(db.listAliases().length).toBe(4)
 		expect(db.listVoiceProfiles().length).toBe(1)
 
 		const firstWeight = db.getWeightAsset('mock-whisper-turbo')

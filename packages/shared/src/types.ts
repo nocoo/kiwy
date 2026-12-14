@@ -1,6 +1,14 @@
-export type ModelTask = 'stt' | 'tts' | 'diarization' | 'audio_decision'
+export type ModelTask = 'stt' | 'tts' | 'alignment' | 'diarization' | 'audio_decision'
 
-export type DriverKind = 'mlx-whisper' | 'mlx-audio-stt' | 'fish-drama' | 'mlx-audio-tts' | 'mock'
+export type DriverKind =
+	| 'mlx-whisper'
+	| 'mlx-audio-stt'
+	| 'mlx-audio-aligner'
+	| 'fish-drama'
+	| 'mlx-audio-tts'
+	| 'mock'
+
+export type RuntimeKind = 'stt' | 'tts' | 'alignment' | 'both'
 
 export type RuntimeResidency = 'pinned' | 'ondemand' | 'exclusive'
 
@@ -50,7 +58,15 @@ export interface TtsCapabilities {
 	supportedFormats: Array<'wav' | 'mp3' | 'pcm'>
 }
 
-export type ModelCapabilities = SttCapabilities | TtsCapabilities
+export interface AlignmentCapabilities {
+	task: 'alignment'
+	resolutionMs: number
+	maxDurationSec: number
+	supportsPretokenizedUnits: boolean
+	languages: string[]
+}
+
+export type ModelCapabilities = SttCapabilities | TtsCapabilities | AlignmentCapabilities
 
 export interface PublicWeightAsset {
 	id: string
@@ -74,7 +90,7 @@ export interface PublicRuntime {
 	id: string
 	displayName: string
 	driver: DriverKind
-	kind: 'stt' | 'tts' | 'both'
+	kind: RuntimeKind
 	host: string
 	port: number
 	residency: RuntimeResidency
@@ -153,7 +169,7 @@ export interface PublicVoiceProfile {
 export interface UsageEvent {
 	id: string
 	requestId: string
-	task: 'stt' | 'tts' | 'job_tts'
+	task: 'stt' | 'tts' | 'alignment' | 'job_tts'
 	modelId: string
 	aliasUsed: string | null
 	runtimeId: string
@@ -242,6 +258,31 @@ export interface OpenAiTranscriptionResponse {
 	duration?: number
 	text: string
 	words?: OpenAiWordTiming[]
+}
+
+export interface AlignmentWordTiming {
+	unit: string
+	startMs: number
+	endMs: number
+}
+
+export interface AlignmentDiagnostics {
+	unitCount: number
+	zeroDurationCount: number
+	clampedCount: number
+	monotonicRepaired: boolean
+	healthScore: number
+}
+
+export interface AlignmentResponse {
+	task: 'align'
+	model: string
+	duration: number
+	resolutionMs: number
+	speechOnsetMs: number | null
+	speechOffsetMs: number | null
+	words: AlignmentWordTiming[]
+	diagnostics: AlignmentDiagnostics
 }
 
 export interface OpenAiModelEntry {

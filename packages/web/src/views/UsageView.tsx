@@ -41,6 +41,7 @@ import {
 	YAxis,
 } from 'recharts'
 import { CardHeading } from '../components/CardHeading.tsx'
+import { TaskTag } from '../components/StatusBadges.tsx'
 import { WorkspacePageHeader } from '../components/WorkspacePageHeader.tsx'
 import {
 	type UsageFilterState,
@@ -177,6 +178,7 @@ export function UsageView({
 						<Table density="compact">
 							<TableHeader>
 								<TableRow>
+									<TableHead className="w-28">Task</TableHead>
 									<TableHead>Model</TableHead>
 									<TableHead>Caller</TableHead>
 									<TableHead>Status</TableHead>
@@ -188,6 +190,9 @@ export function UsageView({
 							<TableBody>
 								{visibleEvents.map((ev) => (
 									<TableRow key={ev.id}>
+										<TableCell className="align-middle whitespace-nowrap">
+											<TaskTag task={ev.task} />
+										</TableCell>
 										<TableCell className="align-middle whitespace-nowrap">
 											<div className="flex flex-col">
 												<span className="font-mono text-basalt-xs font-medium">{ev.modelId}</span>

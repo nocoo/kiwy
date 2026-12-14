@@ -1,10 +1,17 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import type { OpenAiWordTiming, SttCapabilities } from '@kiwy/shared'
+import type {
+	AlignmentCapabilities,
+	AlignmentResponse,
+	OpenAiWordTiming,
+	SttCapabilities,
+} from '@kiwy/shared'
 import { parseWavBuffer } from '../audio/wav.ts'
 import type {
 	DriverCallContext,
 	DriverLaunchContext,
+	NormalizedAlignmentRequest,
+	NormalizedAlignmentResult,
 	NormalizedSttRequest,
 	NormalizedSttResult,
 	NormalizedTtsRequest,
@@ -12,7 +19,7 @@ import type {
 	RuntimeDriver,
 	WorkerLaunchSpec,
 } from './types.ts'
-import { evaluateSttWarnings, normalizeSttLanguage } from './types.ts'
+import { WorkerHttpError, evaluateSttWarnings, normalizeSttLanguage } from './types.ts'
 
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>
 
@@ -168,6 +175,90 @@ async function callWorkerUnload(fetchFn: FetchLike, ctx: DriverCallContext): Pro
 	}).catch(() => undefined)
 }
 
+async function callWorkerAlignment(
+	fetchFn: FetchLike,
+	req: NormalizedAlignmentRequest,
+	ctx: DriverCallContext,
+): Promise<NormalizedAlignmentResult> {
+	const caps = ctx.model.capabilities as AlignmentCapabilities
+	const form = new FormData()
+	const copied = new Uint8Array(req.audioBytes.byteLength)
+	copied.set(req.audioBytes)
+	form.append('file', new Blob([copied], { type: req.mimeType || 'audio/wav' }), req.filename)
+	form.append('model', ctx.model.upstreamModelRef)
+	form.append('weight_dir', ctx.weightAbsDir)
+	if (req.units && req.units.length > 0) {
+		form.append('units', JSON.stringify(req.units))
+	} else if (req.text?.trim()) {
+		form.append('text', req.text)
+	}
+	if (req.language?.trim()) {
+		form.append('language', req.language.trim())
+	}
+
+	const started = performance.now()
+	const res = await fetchFn(`${ctx.baseUrl}/v1/audio/alignments`, {
+		method: 'POST',
+		body: form,
+		signal: ctx.signal,
+	})
+	if (!res.ok) {
+		const rawText = await res.text().catch(() => res.statusText)
+		let parsedErr: Record<string, unknown> | null = null
+		try {
+			const json = JSON.parse(rawText) as { error?: unknown }
+			if (json.error && typeof json.error === 'object' && !Array.isArray(json.error)) {
+				parsedErr = json.error as Record<string, unknown>
+			}
+		} catch {
+			// Fall back to plain worker error text.
+		}
+		if (parsedErr && typeof parsedErr.code === 'string') {
+			const { code, message, ...extra } = parsedErr
+			throw new WorkerHttpError(
+				res.status,
+				code,
+				typeof message === 'string' && message
+					? message
+					: `Worker alignment failed (${res.status})`,
+				Object.keys(extra).length > 0 ? extra : undefined,
+			)
+		}
+		throw new WorkerHttpError(
+			res.status,
+			'worker_alignment_failed',
+			`Worker alignment failed (${res.status}): ${rawText}`,
+		)
+	}
+
+	const headerDecodeMs = Number(res.headers.get('X-Decode-Ms'))
+	const decodeMs =
+		Number.isFinite(headerDecodeMs) && headerDecodeMs > 0
+			? headerDecodeMs
+			: performance.now() - started
+	const payload = (await res.json()) as Partial<AlignmentResponse>
+	const words = Array.isArray(payload.words) ? payload.words : []
+	const diagnostics = payload.diagnostics ?? {
+		unitCount: words.length,
+		zeroDurationCount: 0,
+		clampedCount: 0,
+		monotonicRepaired: false,
+		healthScore: 1,
+	}
+
+	return {
+		model: ctx.model.id,
+		durationSec: Number(payload.duration ?? 0),
+		resolutionMs: Number(payload.resolutionMs ?? caps.resolutionMs ?? 80),
+		speechOnsetMs: typeof payload.speechOnsetMs === 'number' ? payload.speechOnsetMs : null,
+		speechOffsetMs: typeof payload.speechOffsetMs === 'number' ? payload.speechOffsetMs : null,
+		words,
+		diagnostics,
+		decodeMs,
+		warnings: [],
+	}
+}
+
 export class MlxWhisperDriver implements RuntimeDriver {
 	readonly kind = 'mlx-whisper' as const
 	private readonly fetchFn: FetchLike
@@ -251,6 +342,30 @@ export class MlxAudioTtsDriver implements RuntimeDriver {
 
 	synthesize(req: NormalizedTtsRequest, ctx: DriverCallContext): Promise<NormalizedTtsResult> {
 		return callWorkerTts(this.fetchFn, req, ctx)
+	}
+
+	unload(ctx: DriverCallContext): Promise<void> {
+		return callWorkerUnload(this.fetchFn, ctx)
+	}
+}
+
+export class MlxAudioAlignerDriver implements RuntimeDriver {
+	readonly kind = 'mlx-audio-aligner' as const
+	private readonly fetchFn: FetchLike
+
+	constructor(fetchFn: FetchLike = fetch) {
+		this.fetchFn = fetchFn
+	}
+
+	buildLaunchSpec(ctx: DriverLaunchContext): WorkerLaunchSpec {
+		return buildStandardPythonLaunchSpec('mlx-audio-aligner', ctx)
+	}
+
+	align(
+		req: NormalizedAlignmentRequest,
+		ctx: DriverCallContext,
+	): Promise<NormalizedAlignmentResult> {
+		return callWorkerAlignment(this.fetchFn, req, ctx)
 	}
 
 	unload(ctx: DriverCallContext): Promise<void> {

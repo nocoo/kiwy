@@ -35,7 +35,15 @@ test.describe('Kiwy Overview & Models Dashboard', () => {
 		await expect(page.getByRole('heading', { name: 'Models, Weights & Runtimes' })).toBeVisible()
 		await expect(page.getByText('Whisper Large v3 Turbo')).toBeVisible()
 		await expect(page.getByText('Fish Audio Drama 3')).toBeVisible()
+		await expect(page.getByText('Qwen3-ForcedAligner 0.6B (bf16 MLX)')).toBeVisible()
 		await expect(page.getByText('44.1 kHz Native')).toBeVisible()
+		await expect(page.getByText('80 ms Grid')).toBeVisible()
+		await expect(page.getByText('Pretokenized Units')).toBeVisible()
+
+		await page.getByRole('radio', { name: 'Alignment' }).click()
+		await expect(page.getByText('Qwen3-ForcedAligner 0.6B (bf16 MLX)')).toBeVisible()
+		await expect(page.getByText('Whisper Large v3 Turbo')).not.toBeVisible()
+		await page.getByRole('radio', { name: 'All' }).click()
 
 		await page.getByRole('button', { name: 'Smoke' }).first().click()
 		await expect(page.getByText(/smoke succeeded/)).toBeVisible()

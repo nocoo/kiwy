@@ -492,6 +492,12 @@ export class RuntimeManager {
 			if (!state.loadedModels.includes(model.id)) {
 				state.loadedModels.push(model.id)
 			}
+			if (!driver.inProcess && state.vramMb <= 0) {
+				const health = await this.probeHealth(callCtx.baseUrl).catch(
+					(): HealthProbeResult => ({ ok: false }),
+				)
+				state.vramMb = health.vramMb && health.vramMb > 0 ? health.vramMb : runtime.estResidentMb
+			}
 			state.status = 'ready'
 			return { result, queueMs }
 		} catch (error) {

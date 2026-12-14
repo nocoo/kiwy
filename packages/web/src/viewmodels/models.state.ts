@@ -3,7 +3,7 @@ import { type PublicModel, type RuntimeStatus, type WeightStatus, isColdModel } 
 export type SemanticTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger'
 
 export interface ModelFilterState {
-	task: 'all' | 'stt' | 'tts'
+	task: 'all' | 'stt' | 'tts' | 'alignment'
 	query: string
 	coldOnly: boolean
 	sortBy: 'size' | 'calls' | 'name'
@@ -56,6 +56,17 @@ export function summarizeCapabilities(model: PublicModel): CapabilityBadge[] {
 				? { label: 'Hotwords', tone: 'success' }
 				: { label: 'No Hotwords', tone: 'danger' },
 		)
+		return tags
+	}
+	if (caps.task === 'alignment') {
+		const tags: CapabilityBadge[] = [
+			{ label: `${caps.resolutionMs} ms Grid`, tone: 'neutral' },
+			{ label: `Max ${caps.maxDurationSec}s`, tone: 'neutral' },
+			caps.supportsPretokenizedUnits
+				? { label: 'Pretokenized Units', tone: 'success' }
+				: { label: 'Text Only', tone: 'neutral' },
+			{ label: `${caps.languages.length} Languages`, tone: 'info' },
+		]
 		return tags
 	}
 	const tags: CapabilityBadge[] = [

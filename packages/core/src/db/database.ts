@@ -10,6 +10,7 @@ import type {
 	PublicJobRecord,
 	PublicVoiceProfile,
 	PublicWeightAsset,
+	RuntimeKind,
 	RuntimeResidency,
 	UsageEvent,
 	UsageSummaryResponse,
@@ -40,7 +41,7 @@ export interface RuntimeRow {
 	id: string
 	displayName: string
 	driver: DriverKind
-	kind: 'stt' | 'tts' | 'both'
+	kind: RuntimeKind
 	venvRelPath: string
 	host: string
 	port: number
@@ -902,7 +903,7 @@ function mapRuntimeRow(row: Record<string, unknown>): RuntimeRow {
 		id: String(row.id),
 		displayName: String(row.display_name),
 		driver: String(row.driver) as DriverKind,
-		kind: String(row.kind) as 'stt' | 'tts' | 'both',
+		kind: String(row.kind) as RuntimeKind,
 		venvRelPath: String(row.venv_rel_path),
 		host: String(row.host),
 		port: Number(row.port),

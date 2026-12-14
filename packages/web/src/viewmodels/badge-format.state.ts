@@ -16,6 +16,8 @@ export function formatTaskLabel(task: ModelTask | 'job_tts'): string {
 		case 'tts':
 		case 'job_tts':
 			return 'TTS'
+		case 'alignment':
+			return 'Alignment'
 		case 'diarization':
 			return 'Diarization'
 		case 'audio_decision':
@@ -76,6 +78,7 @@ export function formatResidencyLabel(residency: RuntimeResidency): string {
 const DRIVER_LABELS: Record<DriverKind, string> = {
 	'mlx-whisper': 'MLX Whisper',
 	'mlx-audio-stt': 'MLX-Audio STT',
+	'mlx-audio-aligner': 'MLX-Audio Aligner',
 	'fish-drama': 'Fish Drama',
 	'mlx-audio-tts': 'MLX-Audio TTS',
 	mock: 'Mock',
@@ -88,6 +91,7 @@ export function formatDriverLabel(driver: DriverKind): string {
 const WARNING_LABELS: Record<string, string> = {
 	prompt_ignored: 'Prompt Ignored',
 	word_timestamps_unsupported: 'No Word Timestamps',
+	text_ignored: 'Text Ignored',
 }
 
 export function formatWarningLabel(code: string): string {

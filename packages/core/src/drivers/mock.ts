@@ -1,8 +1,16 @@
-import type { OpenAiWordTiming, SttCapabilities, TtsCapabilities } from '@kiwy/shared'
+import type {
+	AlignmentCapabilities,
+	AlignmentWordTiming,
+	OpenAiWordTiming,
+	SttCapabilities,
+	TtsCapabilities,
+} from '@kiwy/shared'
 import { createSyntheticWav, parseWavBuffer } from '../audio/wav.ts'
 import type {
 	DriverCallContext,
 	DriverLaunchContext,
+	NormalizedAlignmentRequest,
+	NormalizedAlignmentResult,
 	NormalizedSttRequest,
 	NormalizedSttResult,
 	NormalizedTtsRequest,
@@ -10,7 +18,7 @@ import type {
 	RuntimeDriver,
 	WorkerLaunchSpec,
 } from './types.ts'
-import { evaluateSttWarnings, normalizeSttLanguage } from './types.ts'
+import { WorkerHttpError, evaluateSttWarnings, normalizeSttLanguage } from './types.ts'
 
 export class MockRuntimeDriver implements RuntimeDriver {
 	readonly kind = 'mock' as const
@@ -100,7 +108,112 @@ export class MockRuntimeDriver implements RuntimeDriver {
 		}
 	}
 
+	async align(
+		req: NormalizedAlignmentRequest,
+		ctx: DriverCallContext,
+	): Promise<NormalizedAlignmentResult> {
+		const caps = ctx.model.capabilities as AlignmentCapabilities
+		const resolutionMs = caps.resolutionMs || 80
+		const maxDurationSec = caps.maxDurationSec || 300
+
+		let durationSec = 1.0
+		try {
+			const info = parseWavBuffer(req.audioBytes)
+			durationSec = Math.max(0.08, info.durationMs / 1000)
+		} catch {
+			durationSec = Math.max(0.08, Number((req.audioBytes.byteLength / 32000).toFixed(3)))
+		}
+
+		if (durationSec > maxDurationSec) {
+			throw new WorkerHttpError(
+				400,
+				'audio_too_long',
+				`Audio duration (${durationSec.toFixed(2)}s) exceeds maximum allowed ${maxDurationSec}s; split audio into chunks <= ${maxDurationSec}s.`,
+				{ maxDurationSec, durationSec: Number(durationSec.toFixed(3)) },
+			)
+		}
+
+		const units = req.units ? [...req.units] : tokenizeMockText(req.text ?? '')
+		if (units.length === 0) {
+			throw new WorkerHttpError(
+				400,
+				'empty_alignment_units',
+				'Text produced zero alignable units after tokenization.',
+			)
+		}
+
+		const totalMs = Math.round(durationSec * 1000)
+		const words: AlignmentWordTiming[] = []
+		let zeroDurationCount = 0
+		for (let i = 0; i < units.length; i += 1) {
+			const unit = units[i]
+			if (!unit) continue
+			const rawStart = (i * totalMs) / units.length
+			const rawEnd = ((i + 1) * totalMs) / units.length
+			const startMs = Math.floor(rawStart / resolutionMs) * resolutionMs
+			const endMs = Math.max(startMs, Math.round(rawEnd / resolutionMs) * resolutionMs)
+			if (endMs <= startMs) {
+				zeroDurationCount += 1
+			}
+			words.push({ unit, startMs, endMs })
+		}
+
+		const validWords = words.filter((w) => w.endMs > w.startMs)
+		const speechOnsetMs = validWords[0]?.startMs ?? null
+		const speechOffsetMs = validWords[validWords.length - 1]?.endMs ?? null
+		const healthScore = Number(
+			Math.max(0, 1 - zeroDurationCount / Math.max(1, 2 * words.length)).toFixed(4),
+		)
+
+		return {
+			model: ctx.model.id,
+			durationSec: Number(durationSec.toFixed(3)),
+			resolutionMs,
+			speechOnsetMs,
+			speechOffsetMs,
+			words,
+			diagnostics: {
+				unitCount: words.length,
+				zeroDurationCount,
+				clampedCount: 0,
+				monotonicRepaired: false,
+				healthScore,
+			},
+			decodeMs: 14.2,
+			warnings: [],
+		}
+	}
+
 	async unload(): Promise<void> {
 		// In-process mock has no resident GPU memory.
 	}
+}
+
+function tokenizeMockText(text: string): string[] {
+	const units: string[] = []
+	let latin = ''
+	const flushLatin = () => {
+		if (latin) {
+			units.push(latin)
+			latin = ''
+		}
+	}
+	for (const ch of text.trim()) {
+		const code = ch.codePointAt(0) ?? 0
+		const isCjk =
+			(code >= 0x4e00 && code <= 0x9fff) ||
+			(code >= 0x3400 && code <= 0x4dbf) ||
+			(code >= 0x3040 && code <= 0x30ff) ||
+			(code >= 0xac00 && code <= 0xd7af)
+		if (isCjk) {
+			flushLatin()
+			units.push(ch)
+		} else if (/[\p{L}\p{N}']/u.test(ch)) {
+			latin += ch
+		} else {
+			flushLatin()
+		}
+	}
+	flushLatin()
+	return units
 }

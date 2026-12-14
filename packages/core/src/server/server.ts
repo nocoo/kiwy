@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { extname, join, resolve } from 'node:path'
 import type {
+	AlignmentCapabilities,
+	AlignmentResponse,
 	LiveHealthResponse,
 	OpenAiModelEntry,
 	OpenAiTranscriptionResponse,
@@ -17,11 +19,14 @@ import { seedMockCatalog } from '../catalog.ts'
 import { KiwyDatabase, type ModelRow, toPublicWeightAsset } from '../db/database.ts'
 import { DriverRegistry } from '../drivers/registry.ts'
 import {
+	type NormalizedAlignmentResult,
 	type NormalizedSttResult,
 	type NormalizedTtsResult,
+	WorkerHttpError,
 	estimateTokenCount,
 	formatSrt,
 	formatVtt,
+	parseAlignmentUnits,
 } from '../drivers/types.ts'
 import { type KiwyHomePaths, ensureKiwyHome, getForbiddenHostRoots } from '../home.ts'
 import { JobManager } from '../jobs/job-manager.ts'
@@ -273,6 +278,29 @@ export class KiwyApp {
 			}
 		}
 
+		if (model.task === 'alignment') {
+			const wav = createSyntheticWav({ durationMs: 600, sampleRate: 16000 })
+			const { result } = await this.runtimes.executeOnModel(model, async (ctx, driver) => {
+				if (!driver.align) throw new Error('Driver does not support alignment')
+				return driver.align(
+					{
+						audioBytes: wav,
+						filename: 'smoke.wav',
+						mimeType: 'audio/wav',
+						units: ['kiwy', 'smoke'],
+					},
+					ctx,
+				)
+			})
+			return {
+				modelId: model.id,
+				task: model.task,
+				ok: result.words.length === 2,
+				decodeMs: result.decodeMs,
+				detail: `${result.words.length} units, health=${result.diagnostics.healthScore}`,
+			}
+		}
+
 		const voices = this.voices.listVoices()
 		const firstVoice = voices[0]
 		const voiceData = firstVoice ? this.voices.getVerifiedAudio(firstVoice.id) : null
@@ -358,6 +386,10 @@ export class KiwyApp {
 
 			if (method === 'POST' && pathname === '/v1/audio/speech') {
 				return await this.handleTtsSpeech(req)
+			}
+
+			if (method === 'POST' && pathname === '/v1/audio/alignments') {
+				return await this.handleAudioAlignment(req)
 			}
 
 			if (pathname === '/v1/audio/transcriptions/realtime') {
@@ -813,6 +845,9 @@ export class KiwyApp {
 					activeRuntimes: error.activeRuntimes,
 				})
 			}
+			if (error instanceof WorkerHttpError) {
+				return this.errorResponse(error.httpStatus, error.code, error.message, error.extra)
+			}
 			const msg = error instanceof Error ? error.message : String(error)
 			const isMissingExecutable =
 				(error as NodeJS.ErrnoException | null)?.code === 'ENOENT' ||
@@ -1129,6 +1164,202 @@ export class KiwyApp {
 				'X-Kiwy-Request-Id': requestId,
 			},
 		})
+	}
+
+	private async handleAudioAlignment(req: Request): Promise<Response> {
+		const requestId = `req-${randomUUID().slice(0, 12)}`
+		const startedAt = performance.now()
+		const caller = resolveCaller(req)
+		const form = await req.formData()
+		const file = form.get('file')
+		if (!(file instanceof File)) {
+			return this.errorResponse(400, 'invalid_request', 'file field is required')
+		}
+
+		const rawModel = String(form.get('model') ?? '').trim() || 'alignment/default'
+		const resolved = this.db.resolveModelOrAlias(rawModel)
+		if (!resolved || !resolved.model.enabled) {
+			return this.errorResponse(404, 'model_not_found', `Alignment model not found: ${rawModel}`)
+		}
+		if (resolved.model.task !== 'alignment') {
+			return this.errorResponse(
+				400,
+				'invalid_model_task',
+				`Model '${resolved.model.id}' is a '${resolved.model.task}' model and cannot be used for /v1/audio/alignments.`,
+			)
+		}
+
+		const { model, aliasUsed } = resolved
+		const caps = model.capabilities as AlignmentCapabilities
+		const unitsField = form.get('units')
+		const textField = form.get('text')
+		const languageField = form.get('language')
+		const unitsRaw = typeof unitsField === 'string' ? unitsField.trim() : ''
+		const textRaw = typeof textField === 'string' ? textField.trim() : ''
+		const language =
+			typeof languageField === 'string' ? languageField.trim() || undefined : undefined
+
+		const warnings: string[] = []
+		let parsedUnits: string[] | undefined
+		if (unitsRaw) {
+			parsedUnits = parseAlignmentUnits(unitsRaw)
+			if (textRaw) {
+				warnings.push('text_ignored')
+			}
+		} else if (!textRaw) {
+			return this.errorResponse(400, 'invalid_request', 'Either units or text field is required')
+		}
+
+		const inputChars = parsedUnits ? parsedUnits.join('').length : textRaw.length
+		const audioBytes = new Uint8Array(await file.arrayBuffer())
+
+		let wavDurationSec: number | null = null
+		try {
+			wavDurationSec = parseWavBuffer(audioBytes).durationMs / 1000
+		} catch {
+			// Non-WAV audio (MP3/FLAC) is validated for duration after worker decode.
+		}
+		if (wavDurationSec !== null && wavDurationSec > caps.maxDurationSec) {
+			const errMsg = `Audio duration (${wavDurationSec.toFixed(2)}s) exceeds maximum allowed ${caps.maxDurationSec}s; split audio into chunks <= ${caps.maxDurationSec}s.`
+			this.db.recordUsageEvent({
+				id: randomUUID(),
+				requestId,
+				task: 'alignment',
+				modelId: model.id,
+				aliasUsed,
+				runtimeId: model.runtimeId,
+				caller,
+				voiceId: null,
+				status: 'error',
+				httpStatus: 400,
+				audioDurationMs: Math.round(wavDurationSec * 1000),
+				inputChars,
+				outputChars: null,
+				outputBytes: null,
+				queueMs: 0,
+				decodeMs: null,
+				totalMs: Number((performance.now() - startedAt).toFixed(2)),
+				rtfx: null,
+				warnings,
+				errorMessage: errMsg,
+				createdAt: new Date().toISOString(),
+			})
+			return this.errorResponse(400, 'audio_too_long', errMsg, {
+				maxDurationSec: caps.maxDurationSec,
+				durationSec: Number(wavDurationSec.toFixed(3)),
+			})
+		}
+
+		let alignResult: NormalizedAlignmentResult
+		let queueMs = 0
+		try {
+			const exec = await this.runtimes.executeOnModel(model, async (ctx, driver) => {
+				if (!driver.align) {
+					throw new Error(`Driver ${driver.kind} does not support alignment`)
+				}
+				return driver.align(
+					{
+						audioBytes,
+						filename: file.name || 'audio.wav',
+						mimeType: file.type || 'audio/wav',
+						units: parsedUnits,
+						text: parsedUnits ? undefined : textRaw,
+						language,
+					},
+					ctx,
+				)
+			})
+			alignResult = exec.result
+			queueMs = exec.queueMs
+		} catch (error) {
+			const totalMs = performance.now() - startedAt
+			const msg = error instanceof Error ? error.message : String(error)
+			const httpStatus =
+				error instanceof WorkerHttpError
+					? error.httpStatus
+					: error instanceof MemoryBudgetError
+						? 503
+						: 500
+			this.db.recordUsageEvent({
+				id: randomUUID(),
+				requestId,
+				task: 'alignment',
+				modelId: model.id,
+				aliasUsed,
+				runtimeId: model.runtimeId,
+				caller,
+				voiceId: null,
+				status: 'error',
+				httpStatus,
+				audioDurationMs: wavDurationSec !== null ? Math.round(wavDurationSec * 1000) : null,
+				inputChars,
+				outputChars: null,
+				outputBytes: null,
+				queueMs: Number(queueMs.toFixed(2)),
+				decodeMs: null,
+				totalMs: Number(totalMs.toFixed(2)),
+				rtfx: null,
+				warnings,
+				errorMessage: this.sanitizeMessage(msg),
+				createdAt: new Date().toISOString(),
+			})
+			throw error
+		}
+
+		const allWarnings = [...warnings, ...alignResult.warnings]
+		const totalMs = performance.now() - startedAt
+		const audioDurationMs = Math.round(alignResult.durationSec * 1000)
+		const rtfx =
+			alignResult.decodeMs > 0 && audioDurationMs > 0
+				? Number((audioDurationMs / alignResult.decodeMs).toFixed(2))
+				: null
+
+		this.db.recordUsageEvent({
+			id: randomUUID(),
+			requestId,
+			task: 'alignment',
+			modelId: model.id,
+			aliasUsed,
+			runtimeId: model.runtimeId,
+			caller,
+			voiceId: null,
+			status: 'ok',
+			httpStatus: 200,
+			audioDurationMs,
+			inputChars,
+			outputChars: null,
+			outputBytes: null,
+			queueMs: Number(queueMs.toFixed(2)),
+			decodeMs: Number(alignResult.decodeMs.toFixed(2)),
+			totalMs: Number(totalMs.toFixed(2)),
+			rtfx,
+			warnings: allWarnings,
+			errorMessage: null,
+			createdAt: new Date().toISOString(),
+		})
+
+		const headers: Record<string, string> = {
+			'X-Decode-Ms': alignResult.decodeMs.toFixed(2),
+			'X-Kiwy-Queue-Ms': queueMs.toFixed(2),
+			'X-Kiwy-Model': model.id,
+			'X-Kiwy-Runtime': model.runtimeId,
+			'X-Kiwy-Request-Id': requestId,
+		}
+		if (allWarnings.length > 0) {
+			headers['X-Kiwy-Warnings'] = allWarnings.join(',')
+		}
+
+		const payload: AlignmentResponse = {
+			task: 'align',
+			model: model.id,
+			duration: alignResult.durationSec,
+			resolutionMs: alignResult.resolutionMs,
+			speechOnsetMs: alignResult.speechOnsetMs,
+			speechOffsetMs: alignResult.speechOffsetMs,
+			words: alignResult.words,
+			diagnostics: alignResult.diagnostics,
+		}
+		return this.jsonResponse(payload, 200, headers)
 	}
 
 	private streamRuntimeLogs(runtimeId: string): Response {

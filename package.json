@@ -11,7 +11,7 @@
 		"runtimes:setup": "bash scripts/setup-runtimes.sh",
 		"typecheck": "tsc --noEmit",
 		"lint": "biome check --error-on-warnings .",
-		"lint:python": "python3 -m py_compile workers/mlx-whisper/worker.py workers/mlx-audio-stt/worker.py workers/fish-drama/worker.py workers/mlx-audio-tts/worker.py workers/tests/test_workers.py",
+		"lint:python": "python3 -m py_compile workers/mlx-whisper/worker.py workers/mlx-audio-stt/worker.py workers/mlx-audio-aligner/worker.py workers/fish-drama/worker.py workers/mlx-audio-tts/worker.py workers/tests/test_workers.py",
 		"format": "biome check --write .",
 		"check": "biome check --error-on-warnings . && tsc --noEmit",
 		"dev": "bun run scripts/dev.ts",
