@@ -2166,9 +2166,9 @@ function handleMockDiarizationBinaryFrame(
 	ws.send(
 		JSON.stringify({
 			type: 'speaker_active',
-			speaker: globalSpeaker,
-			startMs: offsetMs,
-			endMs: offsetMs + durationMs,
+			atMs: offsetMs + durationMs,
+			localSpeaker,
+			globalSpeaker,
 			overlap: false,
 		}),
 	)

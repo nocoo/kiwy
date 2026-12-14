@@ -20,3 +20,8 @@ Accident narratives for this repo.
 
 - **What happened**: Live migration failed on `longlangmoyue.wav` (`chunk 'data' exceeds buffer length` with placeholder `0x7fffff9b`), and live MLX smoke failed in FastAPI routes with `PydanticUserError` (`ForwardRef('UploadFile')`) caused by `from __future__ import annotations` combined with local imports inside `create_app()`.
 - **Fix**: Updated `parseWavBuffer` to resolve streaming `data` chunk placeholders (`>= 0x7fffff00` / `0xffffffff`) to EOF, switched worker endpoints to `app.add_api_route` with explicit `Request` annotations, and incorporated macOS `memory_pressure` into host available-memory accounting.
+
+## 2026-12-14 · FastAPI WebSocket 403 under `from __future__ import annotations` & `stopRuntime` race
+
+- **What happened**: Live WebSocket smoke on `mlx-audio-diarizer` returned `403 Forbidden` because `@app.websocket(...)` saw `websocket: "WebSocket"` (stringified by `from __future__ import annotations` with a function-local `WebSocket` import) instead of Starlette's `WebSocket` class; `restartRuntime` also probed `/health` before the old worker process exited.
+- **Fix**: Registered `ws_diarize` via `app.add_api_websocket_route` with explicit `__annotations__ = {"websocket": WebSocket, "return": None}` and made `stopRuntime` await `proc.exited` (bounded by 2s) before returning.

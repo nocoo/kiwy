@@ -554,7 +554,6 @@ def create_app(state: MlxAudioDiarizerState) -> Any:
     diarize_batch.__annotations__ = {"request": Request, "return": JSONResponse}
     app.add_api_route("/v1/audio/diarization", diarize_batch, methods=["POST"])
 
-    @app.websocket("/v1/audio/diarization/realtime")
     async def ws_diarize(websocket: WebSocket) -> None:
         await websocket.accept()
         qp = websocket.query_params
@@ -626,6 +625,9 @@ def create_app(state: MlxAudioDiarizerState) -> Any:
             pass
         finally:
             state.active_sessions.discard(session_key)
+
+    ws_diarize.__annotations__ = {"websocket": WebSocket, "return": None}
+    app.add_api_websocket_route("/v1/audio/diarization/realtime", ws_diarize)
 
     return app
 

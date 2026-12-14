@@ -341,9 +341,9 @@ describe('L3 Integration: live Bun loopback server, OpenAI /v1/*, and zero path 
 		expect(received.some((e) => e.type === 'diar_segment' && e.globalSpeaker === 'speaker-1')).toBe(
 			true,
 		)
-		expect(received.some((e) => e.type === 'speaker_active' && e.speaker === 'speaker-1')).toBe(
-			true,
-		)
+		expect(
+			received.some((e) => e.type === 'speaker_active' && e.globalSpeaker === 'speaker-1'),
+		).toBe(true)
 		expect(received.some((e) => e.type === 'reset_ok')).toBe(true)
 		expect(received.some((e) => e.type === 'flushed')).toBe(true)
 		expect(containsHostPathLeak(received, forbidden)).toBe(false)

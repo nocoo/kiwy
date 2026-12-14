@@ -393,6 +393,7 @@ export class RuntimeManager {
 			const proc = state.process
 			state.process = null
 			proc.kill()
+			await Promise.race([proc.exited.catch(() => null), Bun.sleep(2000)])
 		}
 		state.status = 'stopped'
 		state.pid = null
