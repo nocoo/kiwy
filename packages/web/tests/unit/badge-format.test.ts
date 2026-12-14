@@ -29,6 +29,8 @@ describe('badge-format ViewModel', () => {
 		expect(formatResidencyLabel('ondemand')).toBe('On Demand')
 		expect(formatDriverLabel('fish-drama')).toBe('Fish Drama')
 		expect(formatDriverLabel('mlx-audio-aligner')).toBe('MLX-Audio Aligner')
+		expect(formatDriverLabel('mlx-audio-jev')).toBe('MLX-Audio Jev')
+		expect(formatDriverLabel('mlx-audio-diarizer')).toBe('MLX-Audio Diarizer')
 		expect(formatAliasLabel(' stt/default ')).toBe('stt/default')
 	})
 

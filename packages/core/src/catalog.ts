@@ -10,7 +10,7 @@ export interface CatalogModelSpec {
 	assetId: string
 	modelId: string
 	displayName: string
-	task: 'stt' | 'tts' | 'alignment'
+	task: 'stt' | 'tts' | 'alignment' | 'diarization' | 'audio_decision'
 	family: string
 	vendor: string
 	sourceRepo: string
@@ -20,7 +20,14 @@ export interface CatalogModelSpec {
 	runtime: {
 		id: string
 		displayName: string
-		driver: 'mlx-whisper' | 'mlx-audio-stt' | 'mlx-audio-aligner' | 'fish-drama' | 'mlx-audio-tts'
+		driver:
+			| 'mlx-whisper'
+			| 'mlx-audio-stt'
+			| 'mlx-audio-aligner'
+			| 'mlx-audio-jev'
+			| 'mlx-audio-diarizer'
+			| 'fish-drama'
+			| 'mlx-audio-tts'
 		kind: RuntimeKind
 		port: number
 		residency: RuntimeResidency
@@ -292,6 +299,74 @@ export const BUILTIN_CATALOG: readonly CatalogModelSpec[] = [
 		defaults: {},
 		defaultAliases: ['alignment/default'],
 	},
+	{
+		assetId: 'mlx-qwen-audio-3.1-jev-4bit',
+		modelId: 'qwen-audio-3.1-jev-4bit',
+		displayName: 'Qwen-Audio-3.1-Jev (4-bit MLX)',
+		task: 'audio_decision',
+		family: 'Qwen-Audio-Jev',
+		vendor: 'qwen',
+		sourceRepo: 'vanch007/Qwen-Audio-3.1-Jev-MLX-4bit',
+		quantization: '4bit',
+		license: 'Apache-2.0',
+		upstreamModelRef: 'qwen-audio-3.1-jev-4bit',
+		runtime: {
+			id: 'mlx-audio-jev',
+			displayName: 'MLX-Audio Jev Worker (On Demand)',
+			driver: 'mlx-audio-jev',
+			kind: 'audio_decision',
+			port: 18185,
+			residency: 'ondemand',
+			idleUnloadSec: 600,
+			estResidentMb: 20500,
+			estPeakMb: 23000,
+			config: {},
+		},
+		capabilities: {
+			task: 'audio_decision',
+			tasks: ['choice', 'noul', 'score'],
+			maxDurationSec: 30,
+			supportsBatchQueries: true,
+			languages: ['en', 'zh', 'yue', 'ja', 'es'],
+		},
+		defaults: {},
+		defaultAliases: ['audio-decision/default'],
+	},
+	{
+		assetId: 'mlx-nemotron-3-diarization-8bit',
+		modelId: 'nemotron-3-diarization-8bit',
+		displayName: 'Nemotron-3 Diarization (8-bit MLX)',
+		task: 'diarization',
+		family: 'Nemotron Diarization',
+		vendor: 'nvidia',
+		sourceRepo: 'mlx-community/Nemotron-3-Diarization-8bit',
+		quantization: '8bit',
+		license: 'NVIDIA-Open-Model',
+		upstreamModelRef: 'nemotron-3-diarization-8bit',
+		runtime: {
+			id: 'mlx-audio-diarizer',
+			displayName: 'MLX-Audio Nemotron Diarization Worker',
+			driver: 'mlx-audio-diarizer',
+			kind: 'diarization',
+			port: 18186,
+			residency: 'ondemand',
+			idleUnloadSec: 600,
+			estResidentMb: 150,
+			estPeakMb: 320,
+			config: { preset: 'very_low' },
+		},
+		capabilities: {
+			task: 'diarization',
+			batch: true,
+			streaming: true,
+			maxSpeakers: 8,
+			supportsOverlap: true,
+			supportsEmbeddings: true,
+			frameStepMs: 480,
+		},
+		defaults: {},
+		defaultAliases: ['diarization/default'],
+	},
 ]
 
 export function findCatalogSpecByAssetId(assetId: string): CatalogModelSpec | undefined {
@@ -340,6 +415,22 @@ export function seedMockCatalog(paths: KiwyHomePaths, db: KiwyDatabase): void {
 			quantization: 'bf16',
 			license: 'Apache-2.0',
 			payload: 'mock-weight-qwen3-forced-aligner-v1'.repeat(16),
+		},
+		{
+			id: 'mock-qwen-audio-jev',
+			displayName: 'Qwen-Audio-3.1-Jev (Mock)',
+			sourceRepo: 'vanch007/Qwen-Audio-3.1-Jev-MLX-4bit',
+			quantization: '4bit',
+			license: 'Apache-2.0',
+			payload: 'mock-weight-qwen-audio-jev-v1'.repeat(32),
+		},
+		{
+			id: 'mock-nemotron-diarization',
+			displayName: 'Nemotron-3 Diarization (Mock)',
+			sourceRepo: 'mlx-community/Nemotron-3-Diarization-8bit',
+			quantization: '8bit',
+			license: 'NVIDIA-Open-Model',
+			payload: 'mock-weight-nemotron-diar-v1'.repeat(8),
 		},
 	]
 
@@ -424,6 +515,40 @@ export function seedMockCatalog(paths: KiwyHomePaths, db: KiwyDatabase): void {
 			idleUnloadSec: 600,
 			estResidentMb: 512,
 			estPeakMb: 1024,
+			config: {},
+			enabled: true,
+			createdAt: now,
+			updatedAt: now,
+		},
+		{
+			id: 'mock-jev-rt',
+			displayName: 'Mock MLX Audio-Jev Runtime',
+			driver: 'mock',
+			kind: 'audio_decision',
+			venvRelPath: 'mock-jev-rt',
+			host: '127.0.0.1',
+			port: 18193,
+			residency: 'ondemand',
+			idleUnloadSec: 600,
+			estResidentMb: 1024,
+			estPeakMb: 2048,
+			config: {},
+			enabled: true,
+			createdAt: now,
+			updatedAt: now,
+		},
+		{
+			id: 'mock-diar-rt',
+			displayName: 'Mock MLX Diarization Runtime',
+			driver: 'mock',
+			kind: 'diarization',
+			venvRelPath: 'mock-diar-rt',
+			host: '127.0.0.1',
+			port: 18194,
+			residency: 'ondemand',
+			idleUnloadSec: 600,
+			estResidentMb: 150,
+			estPeakMb: 320,
 			config: {},
 			enabled: true,
 			createdAt: now,
@@ -533,6 +658,50 @@ export function seedMockCatalog(paths: KiwyHomePaths, db: KiwyDatabase): void {
 			createdAt: now,
 			updatedAt: now,
 		},
+		{
+			id: 'qwen-audio-3.1-jev-4bit',
+			displayName: 'Qwen-Audio-3.1-Jev (4-bit MLX)',
+			task: 'audio_decision',
+			family: 'Qwen-Audio-Jev',
+			vendor: 'qwen',
+			runtimeId: 'mock-jev-rt',
+			weightAssetId: 'mock-qwen-audio-jev',
+			upstreamModelRef: 'qwen-audio-3.1-jev-4bit',
+			capabilities: {
+				task: 'audio_decision',
+				tasks: ['choice', 'noul', 'score'],
+				maxDurationSec: 30,
+				supportsBatchQueries: true,
+				languages: ['en', 'zh', 'yue', 'ja', 'es'],
+			},
+			defaults: {},
+			enabled: true,
+			createdAt: now,
+			updatedAt: now,
+		},
+		{
+			id: 'nemotron-3-diarization-8bit',
+			displayName: 'Nemotron-3 Diarization (8-bit MLX)',
+			task: 'diarization',
+			family: 'Nemotron Diarization',
+			vendor: 'nvidia',
+			runtimeId: 'mock-diar-rt',
+			weightAssetId: 'mock-nemotron-diarization',
+			upstreamModelRef: 'nemotron-3-diarization-8bit',
+			capabilities: {
+				task: 'diarization',
+				batch: true,
+				streaming: true,
+				maxSpeakers: 8,
+				supportsOverlap: true,
+				supportsEmbeddings: true,
+				frameStepMs: 480,
+			},
+			defaults: {},
+			enabled: true,
+			createdAt: now,
+			updatedAt: now,
+		},
 	]
 	for (const model of models) {
 		db.upsertModel(model)
@@ -542,6 +711,16 @@ export function seedMockCatalog(paths: KiwyHomePaths, db: KiwyDatabase): void {
 	db.setAlias('stt/fast', 'cohere-transcribe-2.0', 'Fast local multilingual STT')
 	db.setAlias('tts/default', 'fish-drama-3', 'Default local expressive TTS')
 	db.setAlias('alignment/default', 'qwen3-forced-aligner-0.6b', 'Default local forced aligner')
+	db.setAlias(
+		'audio-decision/default',
+		'qwen-audio-3.1-jev-4bit',
+		'Default local audio decision model',
+	)
+	db.setAlias(
+		'diarization/default',
+		'nemotron-3-diarization-8bit',
+		'Default local streaming & batch speaker diarizer',
+	)
 
 	const wavBytes = createSyntheticWav({
 		durationMs: 1200,

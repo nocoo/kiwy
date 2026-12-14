@@ -72,6 +72,21 @@ const LEGACY_WEIGHT_SOURCES: readonly LegacyWeightSourceSpec[] = [
 		relPathFromUserHome: 'workspace/references/tts/fish-drama-3/model',
 		defaultRevision: 'fedc7cc92bab5a18',
 	},
+	{
+		assetId: 'mlx-qwen-audio-3.1-jev-4bit',
+		modelId: 'qwen-audio-3.1-jev-4bit',
+		sourceLabel: '.cache/huggingface/hub/.../Qwen-Audio-3.1-Jev-MLX-4bit',
+		kind: 'hf_cache_dir',
+		relPathFromUserHome: '.cache/huggingface/hub/models--vanch007--Qwen-Audio-3.1-Jev-MLX-4bit',
+	},
+	{
+		assetId: 'mlx-nemotron-3-diarization-8bit',
+		modelId: 'nemotron-3-diarization-8bit',
+		sourceLabel: '.cache/huggingface/hub/.../Nemotron-3-Diarization-8bit',
+		kind: 'hf_cache_dir',
+		relPathFromUserHome:
+			'.cache/huggingface/hub/models--mlx-community--Nemotron-3-Diarization-8bit',
+	},
 ]
 
 const LEGACY_VOICE_SOURCES: readonly LegacyVoiceSourceSpec[] = [

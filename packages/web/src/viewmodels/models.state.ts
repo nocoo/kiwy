@@ -3,7 +3,7 @@ import { type PublicModel, type RuntimeStatus, type WeightStatus, isColdModel } 
 export type SemanticTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger'
 
 export interface ModelFilterState {
-	task: 'all' | 'stt' | 'tts' | 'alignment'
+	task: 'all' | 'stt' | 'tts' | 'alignment' | 'diarization' | 'audio_decision'
 	query: string
 	coldOnly: boolean
 	sortBy: 'size' | 'calls' | 'name'
@@ -67,6 +67,28 @@ export function summarizeCapabilities(model: PublicModel): CapabilityBadge[] {
 				: { label: 'Text Only', tone: 'neutral' },
 			{ label: `${caps.languages.length} Languages`, tone: 'info' },
 		]
+		return tags
+	}
+	if (caps.task === 'audio_decision') {
+		const tags: CapabilityBadge[] = [
+			{ label: caps.tasks.join('/'), tone: 'info' },
+			{ label: `Max ${caps.maxDurationSec}s`, tone: 'neutral' },
+		]
+		if (caps.supportsBatchQueries) {
+			tags.push({ label: 'Batch Queries', tone: 'success' })
+		}
+		return tags
+	}
+	if (caps.task === 'diarization') {
+		const tags: CapabilityBadge[] = [
+			caps.streaming
+				? { label: 'Streaming', tone: 'success' }
+				: { label: 'Batch Only', tone: 'neutral' },
+			{ label: `Up to ${caps.maxSpeakers} Speakers`, tone: 'info' },
+		]
+		if (caps.supportsOverlap) {
+			tags.push({ label: 'Overlap', tone: 'neutral' })
+		}
 		return tags
 	}
 	const tags: CapabilityBadge[] = [

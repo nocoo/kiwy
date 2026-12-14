@@ -51,6 +51,27 @@ if [ "$target" = "all" ] || [ "$target" = "mlx-audio-aligner" ]; then
 		"python-multipart>=0.0.12"
 fi
 
+if [ "$target" = "all" ] || [ "$target" = "mlx-audio-jev" ]; then
+	provision_venv "mlx-audio-jev" \
+		"mlx>=0.30" \
+		"mlx-qwen-audio-jev @ git+https://github.com/vanch007/mlx-qwen-audio-jev.git@68db967fc0b1d2dd644d39e7ae3d0fcf273dc166" \
+		"soundfile>=0.13" \
+		"fastapi>=0.115.0" \
+		"uvicorn>=0.32.0" \
+		"python-multipart>=0.0.12"
+fi
+
+if [ "$target" = "all" ] || [ "$target" = "mlx-audio-diarizer" ]; then
+	provision_venv "mlx-audio-diarizer" \
+		"mlx-audio>=0.6.0" \
+		"numpy>=2.0" \
+		"soundfile>=0.13" \
+		"fastapi>=0.115.0" \
+		"uvicorn>=0.32.0" \
+		"websockets>=14.0" \
+		"python-multipart>=0.0.12"
+fi
+
 if [ "$target" = "all" ] || [ "$target" = "fish-drama" ]; then
 	provision_venv "fish-drama" \
 		"mlx-audio==0.6.3" \

@@ -5,6 +5,8 @@ import type { ModelRow, RuntimeRow } from '../../src/db/database.ts'
 import {
 	FishDramaDriver,
 	MlxAudioAlignerDriver,
+	MlxAudioDiarizerDriver,
+	MlxAudioJevDriver,
 	MlxAudioSttDriver,
 	MlxAudioTtsDriver,
 	MlxWhisperDriver,
@@ -18,6 +20,7 @@ import {
 	formatVtt,
 	normalizeSttLanguage,
 	parseAlignmentUnits,
+	parseAudioDecisionQueries,
 } from '../../src/drivers/types.ts'
 import { resolveKiwyHome } from '../../src/home.ts'
 import {
@@ -279,9 +282,13 @@ describe('Drivers, capability helpers, and host memory parsers', () => {
 		const realReg = new DriverRegistry({ forceMock: false })
 		expect(realReg.resolve('mlx-whisper').kind).toBe('mlx-whisper')
 		expect(realReg.resolve('mlx-audio-aligner').kind).toBe('mlx-audio-aligner')
+		expect(realReg.resolve('mlx-audio-jev').kind).toBe('mlx-audio-jev')
+		expect(realReg.resolve('mlx-audio-diarizer').kind).toBe('mlx-audio-diarizer')
 		const mockReg = new DriverRegistry({ forceMock: true })
 		expect(mockReg.resolve('mlx-whisper').kind).toBe('mock')
 		expect(mockReg.resolve('mlx-audio-aligner').kind).toBe('mock')
+		expect(mockReg.resolve('mlx-audio-jev').kind).toBe('mock')
+		expect(mockReg.resolve('mlx-audio-diarizer').kind).toBe('mock')
 
 		// Alignment units parsing, MlxAudioAlignerDriver HTTP contract & catalog invariants
 		expect(parseAlignmentUnits('["hello","世","界"]')).toEqual(['hello', '世', '界'])
@@ -444,6 +451,209 @@ describe('Drivers, capability helpers, and host memory parsers', () => {
 				},
 			),
 		).rejects.toThrow('Worker alignment failed (500)')
+
+		// Audio decision queries parser, MlxAudioJevDriver & MlxAudioDiarizerDriver contracts
+		const parsedQueries = parseAudioDecisionQueries(
+			JSON.stringify([
+				{ id: 'emo', task: 'choice', question: 'Emotion?', criteria: ['Neutral', 'Happy'] },
+				{ task: 'noul', question: 'Conflict?' },
+				{ id: 'eng', task: 'score', question: 'Energy?', scoreValues: [1, 2, 3] },
+			]),
+		)
+		expect(parsedQueries).toHaveLength(3)
+		expect(parsedQueries[1]?.id).toBe('q2')
+		expect(() => parseAudioDecisionQueries('{bad')).toThrow(WorkerHttpError)
+		expect(() => parseAudioDecisionQueries('[]')).toThrow(WorkerHttpError)
+		expect(() => parseAudioDecisionQueries('[null]')).toThrow(WorkerHttpError)
+		expect(() =>
+			parseAudioDecisionQueries(JSON.stringify([{ task: 'unknown', question: 'q' }])),
+		).toThrow(WorkerHttpError)
+		expect(() =>
+			parseAudioDecisionQueries(JSON.stringify([{ task: 'noul', question: '  ' }])),
+		).toThrow(WorkerHttpError)
+		expect(() =>
+			parseAudioDecisionQueries(
+				JSON.stringify([{ task: 'choice', question: 'q', criteria: ['only-one'] }]),
+			),
+		).toThrow(WorkerHttpError)
+		expect(() =>
+			parseAudioDecisionQueries(
+				JSON.stringify([{ task: 'score', question: 'q', scoreValues: [] }]),
+			),
+		).toThrow(WorkerHttpError)
+
+		const jevSpec = findCatalogSpecByAssetId('mlx-qwen-audio-3.1-jev-4bit')
+		expect(jevSpec?.runtime.id).toBe('mlx-audio-jev')
+		expect(jevSpec?.runtime.port).toBe(18185)
+		expect(jevSpec?.defaultAliases).toEqual(['audio-decision/default'])
+
+		const diarSpec = findCatalogSpecByAssetId('mlx-nemotron-3-diarization-8bit')
+		expect(diarSpec?.runtime.id).toBe('mlx-audio-diarizer')
+		expect(diarSpec?.runtime.port).toBe(18186)
+		expect(diarSpec?.defaultAliases).toEqual(['diarization/default'])
+
+		const sampleJevRuntime: RuntimeRow = {
+			...sampleRuntime,
+			id: 'mlx-audio-jev',
+			driver: 'mlx-audio-jev',
+			kind: 'audio_decision',
+			venvRelPath: 'mlx-audio-jev',
+			port: 18185,
+		}
+		const sampleJevModel: ModelRow = {
+			...sampleSttModel,
+			id: 'qwen-audio-3.1-jev-4bit',
+			task: 'audio_decision',
+			family: 'Qwen-Audio-Jev',
+			vendor: 'vanch007',
+			runtimeId: 'mlx-audio-jev',
+			upstreamModelRef: 'qwen-audio-3.1-jev-4bit',
+			capabilities: {
+				task: 'audio_decision',
+				tasks: ['choice', 'noul', 'score'],
+				maxDurationSec: 30,
+				supportsBatchQueries: true,
+				languages: ['zh', 'en'],
+			},
+		}
+		const jevDriver = new MlxAudioJevDriver(async (url, init) => {
+			if (String(url).endsWith('/internal/unload')) return new Response(null, { status: 204 })
+			expect(String(url)).toContain('/v1/audio/decisions')
+			expect(init?.method).toBe('POST')
+			return new Response(
+				JSON.stringify({
+					task: 'audio_decision',
+					model: 'qwen-audio-3.1-jev-4bit',
+					duration: 2.0,
+					results: [
+						{ id: 'emo', task: 'choice', choice: 'Neutral', probabilities: { Neutral: 0.9 } },
+					],
+				}),
+				{ status: 200, headers: { 'X-Decode-Ms': '42.5' } },
+			)
+		})
+		expect(
+			jevDriver.buildLaunchSpec({
+				paths,
+				repoRoot,
+				runtime: sampleJevRuntime,
+				primaryModel: sampleJevModel,
+				weightAbsDir: '/tmp/jev',
+			}).env.UV_PROJECT_ENVIRONMENT,
+		).toContain('runtimes/mlx-audio-jev/.venv')
+		const jevRes = await jevDriver.decide(
+			{ audioBytes: wav, filename: 'j.wav', mimeType: 'audio/wav', queries: parsedQueries },
+			{
+				runtime: sampleJevRuntime,
+				model: sampleJevModel,
+				weightAbsDir: '/tmp/jev',
+				baseUrl: 'http://127.0.0.1:18185',
+			},
+		)
+		expect(jevRes.decodeMs).toBe(42.5)
+		expect(jevRes.results[0]?.choice).toBe('Neutral')
+		await jevDriver.unload({
+			runtime: sampleJevRuntime,
+			model: sampleJevModel,
+			weightAbsDir: '/tmp/jev',
+			baseUrl: 'http://127.0.0.1:18185',
+		})
+		const jevErrDriver = new MlxAudioJevDriver(async () => new Response('boom', { status: 500 }))
+		await expect(
+			jevErrDriver.decide(
+				{ audioBytes: wav, filename: 'j.wav', mimeType: 'audio/wav', queries: parsedQueries },
+				{
+					runtime: sampleJevRuntime,
+					model: sampleJevModel,
+					weightAbsDir: '/tmp/jev',
+					baseUrl: 'http://127.0.0.1:18185',
+				},
+			),
+		).rejects.toThrow('Worker audio decision failed (500)')
+
+		const sampleDiarRuntime: RuntimeRow = {
+			...sampleRuntime,
+			id: 'mlx-audio-diarizer',
+			driver: 'mlx-audio-diarizer',
+			kind: 'diarization',
+			venvRelPath: 'mlx-audio-diarizer',
+			port: 18186,
+		}
+		const sampleDiarModel: ModelRow = {
+			...sampleSttModel,
+			id: 'nemotron-3-diarization-8bit',
+			task: 'diarization',
+			family: 'Nemotron-Sortformer',
+			vendor: 'nvidia',
+			runtimeId: 'mlx-audio-diarizer',
+			upstreamModelRef: 'nemotron-3-diarization-8bit',
+			capabilities: {
+				task: 'diarization',
+				batch: true,
+				streaming: true,
+				maxSpeakers: 8,
+				supportsOverlap: true,
+				supportsEmbeddings: true,
+				frameStepMs: 80,
+			},
+		}
+		const diarDriver = new MlxAudioDiarizerDriver(async (url, init) => {
+			if (String(url).endsWith('/internal/unload')) return new Response(null, { status: 204 })
+			expect(String(url)).toContain('/v1/audio/diarization')
+			expect(init?.method).toBe('POST')
+			return new Response(
+				JSON.stringify({
+					task: 'diarization',
+					model: 'nemotron-3-diarization-8bit',
+					duration: 1.5,
+					speakers: ['speaker-1'],
+					segments: [
+						{ startMs: 0, endMs: 1500, localSpeaker: 0, speaker: 'speaker-1', overlap: false },
+					],
+				}),
+				{ status: 200, headers: { 'X-Decode-Ms': '15.0' } },
+			)
+		})
+		expect(
+			diarDriver.buildLaunchSpec({
+				paths,
+				repoRoot,
+				runtime: sampleDiarRuntime,
+				primaryModel: sampleDiarModel,
+				weightAbsDir: '/tmp/diar',
+			}).env.UV_PROJECT_ENVIRONMENT,
+		).toContain('runtimes/mlx-audio-diarizer/.venv')
+		const diarRes = await diarDriver.diarize(
+			{ audioBytes: wav, filename: 'd.wav', mimeType: 'audio/wav', prefix: 'speaker' },
+			{
+				runtime: sampleDiarRuntime,
+				model: sampleDiarModel,
+				weightAbsDir: '/tmp/diar',
+				baseUrl: 'http://127.0.0.1:18186',
+			},
+		)
+		expect(diarRes.decodeMs).toBe(15.0)
+		expect(diarRes.speakers).toEqual(['speaker-1'])
+		await diarDriver.unload({
+			runtime: sampleDiarRuntime,
+			model: sampleDiarModel,
+			weightAbsDir: '/tmp/diar',
+			baseUrl: 'http://127.0.0.1:18186',
+		})
+		const diarErrDriver = new MlxAudioDiarizerDriver(
+			async () => new Response('diar fail', { status: 500 }),
+		)
+		await expect(
+			diarErrDriver.diarize(
+				{ audioBytes: wav, filename: 'd.wav', mimeType: 'audio/wav' },
+				{
+					runtime: sampleDiarRuntime,
+					model: sampleDiarModel,
+					weightAbsDir: '/tmp/diar',
+					baseUrl: 'http://127.0.0.1:18186',
+				},
+			),
+		).rejects.toThrow('Worker diarization failed (500)')
 	})
 
 	test('parses macOS vm_stat and sysctl swap usage cleanly', () => {

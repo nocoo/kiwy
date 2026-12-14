@@ -262,4 +262,90 @@ describe('L3 Integration: live Bun loopback server, OpenAI /v1/*, and zero path 
 		expect(usage.events[0]?.aliasUsed).toBe('alignment/default')
 		expect(usage.events[0]?.status).toBe('ok')
 	})
+
+	test('serves /v1/audio/decisions, /v1/audio/diarization, and WS /v1/audio/diarization/realtime', async () => {
+		const forbidden = getForbiddenHostRoots(running.app.paths)
+		const wav = createSyntheticWav({ durationMs: 1200, sampleRate: 16000 })
+
+		// Audio Decision batch queries
+		const decForm = new FormData()
+		decForm.append('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'turn.wav')
+		decForm.append(
+			'queries',
+			JSON.stringify([
+				{ id: 'emotion', task: 'choice', question: 'Emotion?', criteria: ['Neutral', 'Happy'] },
+				{ id: 'conflict', task: 'noul', question: 'Any conflict?' },
+			]),
+		)
+		const decRes = await fetch(`${running.baseUrl}/v1/audio/decisions`, {
+			method: 'POST',
+			headers: { 'X-Kiwy-Caller': 'roso' },
+			body: decForm,
+		})
+		expect(decRes.status).toBe(200)
+		expect(decRes.headers.get('X-Kiwy-Model')).toBe('qwen-audio-3.1-jev-4bit')
+		const decJson = (await decRes.json()) as {
+			task: string
+			model: string
+			results: Array<{ id: string; task: string; choice?: string; noul?: number }>
+		}
+		expect(decJson.task).toBe('audio_decision')
+		expect(decJson.results.length).toBe(2)
+		expect(decJson.results[0]?.choice).toBe('Neutral')
+		expect(typeof decJson.results[1]?.noul).toBe('number')
+		expect(containsHostPathLeak(decJson, forbidden)).toBe(false)
+
+		// Batch Diarization
+		const diarForm = new FormData()
+		diarForm.append('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'meeting.wav')
+		diarForm.append('prefix', 'speaker')
+		const diarRes = await fetch(`${running.baseUrl}/v1/audio/diarization`, {
+			method: 'POST',
+			headers: { 'X-Kiwy-Caller': 'roso' },
+			body: diarForm,
+		})
+		expect(diarRes.status).toBe(200)
+		expect(diarRes.headers.get('X-Kiwy-Model')).toBe('nemotron-3-diarization-8bit')
+		const diarJson = (await diarRes.json()) as {
+			task: string
+			speakers: string[]
+			segments: Array<{ speaker: string; startMs: number; endMs: number }>
+		}
+		expect(diarJson.task).toBe('diarization')
+		expect(diarJson.speakers).toEqual(['speaker-1', 'speaker-2'])
+		expect(containsHostPathLeak(diarJson, forbidden)).toBe(false)
+
+		// Realtime WebSocket Diarization (mock in-process streaming)
+		const wsUrl = `${running.baseUrl.replace('http://', 'ws://')}/v1/audio/diarization/realtime?session_id=mtg-1&sampleRate=16000&prefix=speaker`
+		const received: Array<Record<string, unknown>> = []
+		await new Promise<void>((resolve, reject) => {
+			const ws = new WebSocket(wsUrl)
+			const chunk = new Uint8Array(8 + 16000) // 500ms PCM16 at 16kHz
+			new DataView(chunk.buffer).setBigUint64(0, 1000n, true)
+			ws.onopen = () => {
+				ws.send(chunk)
+				ws.send(JSON.stringify({ type: 'reset' }))
+				ws.send(JSON.stringify({ type: 'flush' }))
+			}
+			ws.onmessage = (event) => {
+				const ev = JSON.parse(String(event.data)) as Record<string, unknown>
+				received.push(ev)
+				if (ev.type === 'flushed') {
+					ws.close(1000)
+				}
+			}
+			ws.onclose = () => resolve()
+			ws.onerror = () => reject(new Error('realtime diarization ws failed'))
+		})
+
+		expect(received.some((e) => e.type === 'diar_segment' && e.globalSpeaker === 'speaker-1')).toBe(
+			true,
+		)
+		expect(received.some((e) => e.type === 'speaker_active' && e.speaker === 'speaker-1')).toBe(
+			true,
+		)
+		expect(received.some((e) => e.type === 'reset_ok')).toBe(true)
+		expect(received.some((e) => e.type === 'flushed')).toBe(true)
+		expect(containsHostPathLeak(received, forbidden)).toBe(false)
+	})
 })

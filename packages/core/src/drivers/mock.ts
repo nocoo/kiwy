@@ -1,6 +1,9 @@
 import type {
 	AlignmentCapabilities,
 	AlignmentWordTiming,
+	AudioDecisionAnswer,
+	AudioDecisionCapabilities,
+	DiarizationSegmentEntry,
 	OpenAiWordTiming,
 	SttCapabilities,
 	TtsCapabilities,
@@ -11,6 +14,10 @@ import type {
 	DriverLaunchContext,
 	NormalizedAlignmentRequest,
 	NormalizedAlignmentResult,
+	NormalizedAudioDecisionRequest,
+	NormalizedAudioDecisionResult,
+	NormalizedDiarizationRequest,
+	NormalizedDiarizationResult,
 	NormalizedSttRequest,
 	NormalizedSttResult,
 	NormalizedTtsRequest,
@@ -180,6 +187,83 @@ export class MockRuntimeDriver implements RuntimeDriver {
 				healthScore,
 			},
 			decodeMs: 14.2,
+			warnings: [],
+		}
+	}
+
+	async decide(
+		req: NormalizedAudioDecisionRequest,
+		ctx: DriverCallContext,
+	): Promise<NormalizedAudioDecisionResult> {
+		const caps = ctx.model.capabilities as AudioDecisionCapabilities
+		const maxDurationSec = caps.maxDurationSec || 30
+		let durationSec = 1.0
+		try {
+			const info = parseWavBuffer(req.audioBytes)
+			durationSec = Math.max(0.1, info.durationMs / 1000)
+		} catch {
+			durationSec = Math.max(0.1, Number((req.audioBytes.byteLength / 32000).toFixed(3)))
+		}
+		if (durationSec > maxDurationSec) {
+			throw new WorkerHttpError(
+				400,
+				'audio_too_long',
+				`Audio duration (${durationSec.toFixed(2)}s) exceeds maximum allowed ${maxDurationSec}s.`,
+				{ maxDurationSec, durationSec: Number(durationSec.toFixed(3)) },
+			)
+		}
+
+		const results: AudioDecisionAnswer[] = req.queries.map((q, idx) => {
+			const id = q.id || `q${idx + 1}`
+			if (q.task === 'choice') {
+				const criteria = q.criteria ?? ['Option A', 'Option B']
+				const chosen = criteria[0] ?? 'Option A'
+				const probs: Record<string, number> = {}
+				const restProb = criteria.length > 1 ? Number((0.08 / (criteria.length - 1)).toFixed(4)) : 0
+				for (const opt of criteria) {
+					probs[opt] = opt === chosen ? 0.92 : restProb
+				}
+				return { id, task: 'choice', choice: chosen, probabilities: probs }
+			}
+			if (q.task === 'noul') {
+				return { id, task: 'noul', noul: 0.06 }
+			}
+			const scoreVals = q.scoreValues ?? [1, 2, 3, 4, 5]
+			const mid = scoreVals[Math.floor(scoreVals.length / 2)] ?? 3
+			return { id, task: 'score', score: mid }
+		})
+
+		return {
+			model: ctx.model.id,
+			durationSec: Number(durationSec.toFixed(3)),
+			results,
+			decodeMs: 28.4,
+			warnings: [],
+		}
+	}
+
+	async diarize(
+		req: NormalizedDiarizationRequest,
+		ctx: DriverCallContext,
+	): Promise<NormalizedDiarizationResult> {
+		let durationMs = 1000
+		try {
+			durationMs = Math.max(200, parseWavBuffer(req.audioBytes).durationMs)
+		} catch {
+			durationMs = Math.max(200, Math.round((req.audioBytes.byteLength / 32000) * 1000))
+		}
+		const prefix = req.prefix?.trim() || 'speaker'
+		const half = Math.max(100, Math.floor(durationMs / 2))
+		const segments: DiarizationSegmentEntry[] = [
+			{ startMs: 0, endMs: half, localSpeaker: 0, speaker: `${prefix}-1`, overlap: false },
+			{ startMs: half, endMs: durationMs, localSpeaker: 1, speaker: `${prefix}-2`, overlap: false },
+		]
+		return {
+			model: ctx.model.id,
+			durationSec: Number((durationMs / 1000).toFixed(3)),
+			speakers: [`${prefix}-1`, `${prefix}-2`],
+			segments,
+			decodeMs: 16.5,
 			warnings: [],
 		}
 	}

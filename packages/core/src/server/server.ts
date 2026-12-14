@@ -5,6 +5,10 @@ import { extname, join, resolve } from 'node:path'
 import type {
 	AlignmentCapabilities,
 	AlignmentResponse,
+	AudioDecisionCapabilities,
+	AudioDecisionResponse,
+	DiarizationCapabilities,
+	DiarizationResponse,
 	LiveHealthResponse,
 	OpenAiModelEntry,
 	OpenAiTranscriptionResponse,
@@ -20,6 +24,8 @@ import { KiwyDatabase, type ModelRow, toPublicWeightAsset } from '../db/database
 import { DriverRegistry } from '../drivers/registry.ts'
 import {
 	type NormalizedAlignmentResult,
+	type NormalizedAudioDecisionResult,
+	type NormalizedDiarizationResult,
 	type NormalizedSttResult,
 	type NormalizedTtsResult,
 	WorkerHttpError,
@@ -27,10 +33,11 @@ import {
 	formatSrt,
 	formatVtt,
 	parseAlignmentUnits,
+	parseAudioDecisionQueries,
 } from '../drivers/types.ts'
 import { type KiwyHomePaths, ensureKiwyHome, getForbiddenHostRoots } from '../home.ts'
 import { JobManager } from '../jobs/job-manager.ts'
-import { MemoryBudgetError, RuntimeManager } from '../runtime/runtime-manager.ts'
+import { MemoryBudgetError, RuntimeManager, type StreamLease } from '../runtime/runtime-manager.ts'
 import { type HostMemorySnapshot, readHostMemorySnapshot } from '../runtime/system-memory.ts'
 import { findRepoRoot, getKiwyVersion } from '../version.ts'
 import { VoiceManager } from '../voices/voice-manager.ts'
@@ -152,6 +159,10 @@ export class KiwyApp {
 	async close(): Promise<void> {
 		await this.runtimes.stopAll()
 		this.db.close()
+	}
+
+	sanitizeOutgoing(message: string): string {
+		return this.sanitizeMessage(message)
 	}
 
 	private sanitizeMessage(message: string): string {
@@ -301,6 +312,58 @@ export class KiwyApp {
 			}
 		}
 
+		if (model.task === 'audio_decision') {
+			const wav = createSyntheticWav({ durationMs: 600, sampleRate: 16000 })
+			const { result } = await this.runtimes.executeOnModel(model, async (ctx, driver) => {
+				if (!driver.decide) throw new Error('Driver does not support audio decision')
+				return driver.decide(
+					{
+						audioBytes: wav,
+						filename: 'smoke.wav',
+						mimeType: 'audio/wav',
+						queries: [
+							{
+								id: 'smoke',
+								task: 'noul',
+								question: 'Does this clip contain speech or tension?',
+							},
+						],
+					},
+					ctx,
+				)
+			})
+			return {
+				modelId: model.id,
+				task: model.task,
+				ok: result.results.length === 1,
+				decodeMs: result.decodeMs,
+				detail: `${result.results.length} decision`,
+			}
+		}
+
+		if (model.task === 'diarization') {
+			const wav = createSyntheticWav({ durationMs: 1000, sampleRate: 16000 })
+			const { result } = await this.runtimes.executeOnModel(model, async (ctx, driver) => {
+				if (!driver.diarize) throw new Error('Driver does not support diarization')
+				return driver.diarize(
+					{
+						audioBytes: wav,
+						filename: 'smoke.wav',
+						mimeType: 'audio/wav',
+						prefix: 'speaker',
+					},
+					ctx,
+				)
+			})
+			return {
+				modelId: model.id,
+				task: model.task,
+				ok: Array.isArray(result.segments),
+				decodeMs: result.decodeMs,
+				detail: `${result.speakers.length} speakers, ${result.segments.length} segments`,
+			}
+		}
+
 		const voices = this.voices.listVoices()
 		const firstVoice = voices[0]
 		const voiceData = firstVoice ? this.voices.getVerifiedAudio(firstVoice.id) : null
@@ -390,6 +453,26 @@ export class KiwyApp {
 
 			if (method === 'POST' && pathname === '/v1/audio/alignments') {
 				return await this.handleAudioAlignment(req)
+			}
+
+			if (method === 'POST' && pathname === '/v1/audio/decisions') {
+				return await this.handleAudioDecision(req)
+			}
+
+			if (method === 'POST' && pathname === '/v1/audio/diarization') {
+				return await this.handleAudioDiarization(req)
+			}
+
+			if (pathname === '/v1/audio/diarization/realtime') {
+				const validation = this.validateDiarizationStreamRequest(url)
+				if (!validation.ok) {
+					return validation.response
+				}
+				return this.errorResponse(
+					426,
+					'upgrade_required',
+					'WebSocket upgrade is required for /v1/audio/diarization/realtime.',
+				)
 			}
 
 			if (pathname === '/v1/audio/transcriptions/realtime') {
@@ -1362,6 +1445,458 @@ export class KiwyApp {
 		return this.jsonResponse(payload, 200, headers)
 	}
 
+	private async handleAudioDecision(req: Request): Promise<Response> {
+		const requestId = `req-${randomUUID().slice(0, 12)}`
+		const startedAt = performance.now()
+		const caller = resolveCaller(req)
+		const form = await req.formData()
+		const file = form.get('file')
+		if (!(file instanceof File)) {
+			return this.errorResponse(400, 'invalid_request', 'file field is required')
+		}
+
+		const rawModel = String(form.get('model') ?? '').trim() || 'audio-decision/default'
+		const resolved = this.db.resolveModelOrAlias(rawModel)
+		if (!resolved || !resolved.model.enabled) {
+			return this.errorResponse(
+				404,
+				'model_not_found',
+				`Audio decision model not found: ${rawModel}`,
+			)
+		}
+		if (resolved.model.task !== 'audio_decision') {
+			return this.errorResponse(
+				400,
+				'invalid_model_task',
+				`Model '${resolved.model.id}' is a '${resolved.model.task}' model and cannot be used for /v1/audio/decisions.`,
+			)
+		}
+
+		const queriesField = form.get('queries')
+		const queriesRaw = typeof queriesField === 'string' ? queriesField.trim() : ''
+		if (!queriesRaw) {
+			return this.errorResponse(400, 'invalid_queries', 'queries field is required')
+		}
+		const queries = parseAudioDecisionQueries(queriesRaw)
+		const { model, aliasUsed } = resolved
+		const caps = model.capabilities as AudioDecisionCapabilities
+		const audioBytes = new Uint8Array(await file.arrayBuffer())
+
+		let wavDurationSec: number | null = null
+		try {
+			wavDurationSec = parseWavBuffer(audioBytes).durationMs / 1000
+		} catch {
+			// Non-WAV audio duration is validated after worker decode.
+		}
+		if (wavDurationSec !== null && wavDurationSec > caps.maxDurationSec) {
+			const errMsg = `Audio duration (${wavDurationSec.toFixed(2)}s) exceeds maximum allowed ${caps.maxDurationSec}s.`
+			this.db.recordUsageEvent({
+				id: randomUUID(),
+				requestId,
+				task: 'audio_decision',
+				modelId: model.id,
+				aliasUsed,
+				runtimeId: model.runtimeId,
+				caller,
+				voiceId: null,
+				status: 'error',
+				httpStatus: 400,
+				audioDurationMs: Math.round(wavDurationSec * 1000),
+				inputChars: queriesRaw.length,
+				outputChars: null,
+				outputBytes: null,
+				queueMs: 0,
+				decodeMs: null,
+				totalMs: Number((performance.now() - startedAt).toFixed(2)),
+				rtfx: null,
+				warnings: [],
+				errorMessage: errMsg,
+				createdAt: new Date().toISOString(),
+			})
+			return this.errorResponse(400, 'audio_too_long', errMsg, {
+				maxDurationSec: caps.maxDurationSec,
+				durationSec: Number(wavDurationSec.toFixed(3)),
+			})
+		}
+
+		let decisionResult: NormalizedAudioDecisionResult
+		let queueMs = 0
+		try {
+			const exec = await this.runtimes.executeOnModel(model, async (ctx, driver) => {
+				if (!driver.decide) {
+					throw new Error(`Driver ${driver.kind} does not support audio decision`)
+				}
+				return driver.decide(
+					{
+						audioBytes,
+						filename: file.name || 'audio.wav',
+						mimeType: file.type || 'audio/wav',
+						queries,
+					},
+					ctx,
+				)
+			})
+			decisionResult = exec.result
+			queueMs = exec.queueMs
+		} catch (error) {
+			const totalMs = performance.now() - startedAt
+			const msg = error instanceof Error ? error.message : String(error)
+			const httpStatus =
+				error instanceof WorkerHttpError
+					? error.httpStatus
+					: error instanceof MemoryBudgetError
+						? 503
+						: 500
+			this.db.recordUsageEvent({
+				id: randomUUID(),
+				requestId,
+				task: 'audio_decision',
+				modelId: model.id,
+				aliasUsed,
+				runtimeId: model.runtimeId,
+				caller,
+				voiceId: null,
+				status: 'error',
+				httpStatus,
+				audioDurationMs: wavDurationSec !== null ? Math.round(wavDurationSec * 1000) : null,
+				inputChars: queriesRaw.length,
+				outputChars: null,
+				outputBytes: null,
+				queueMs: Number(queueMs.toFixed(2)),
+				decodeMs: null,
+				totalMs: Number(totalMs.toFixed(2)),
+				rtfx: null,
+				warnings: [],
+				errorMessage: this.sanitizeMessage(msg),
+				createdAt: new Date().toISOString(),
+			})
+			throw error
+		}
+
+		const totalMs = performance.now() - startedAt
+		const audioDurationMs = Math.round(decisionResult.durationSec * 1000)
+		const rtfx =
+			decisionResult.decodeMs > 0 && audioDurationMs > 0
+				? Number((audioDurationMs / decisionResult.decodeMs).toFixed(2))
+				: null
+
+		this.db.recordUsageEvent({
+			id: randomUUID(),
+			requestId,
+			task: 'audio_decision',
+			modelId: model.id,
+			aliasUsed,
+			runtimeId: model.runtimeId,
+			caller,
+			voiceId: null,
+			status: 'ok',
+			httpStatus: 200,
+			audioDurationMs,
+			inputChars: queriesRaw.length,
+			outputChars: null,
+			outputBytes: null,
+			queueMs: Number(queueMs.toFixed(2)),
+			decodeMs: Number(decisionResult.decodeMs.toFixed(2)),
+			totalMs: Number(totalMs.toFixed(2)),
+			rtfx,
+			warnings: decisionResult.warnings,
+			errorMessage: null,
+			createdAt: new Date().toISOString(),
+		})
+
+		const headers: Record<string, string> = {
+			'X-Decode-Ms': decisionResult.decodeMs.toFixed(2),
+			'X-Kiwy-Queue-Ms': queueMs.toFixed(2),
+			'X-Kiwy-Model': model.id,
+			'X-Kiwy-Runtime': model.runtimeId,
+			'X-Kiwy-Request-Id': requestId,
+		}
+		if (decisionResult.warnings.length > 0) {
+			headers['X-Kiwy-Warnings'] = decisionResult.warnings.join(',')
+		}
+
+		const payload: AudioDecisionResponse = {
+			task: 'audio_decision',
+			model: model.id,
+			duration: decisionResult.durationSec,
+			results: decisionResult.results,
+		}
+		return this.jsonResponse(payload, 200, headers)
+	}
+
+	private async handleAudioDiarization(req: Request): Promise<Response> {
+		const requestId = `req-${randomUUID().slice(0, 12)}`
+		const startedAt = performance.now()
+		const caller = resolveCaller(req)
+		const form = await req.formData()
+		const file = form.get('file')
+		if (!(file instanceof File)) {
+			return this.errorResponse(400, 'invalid_request', 'file field is required')
+		}
+
+		const rawModel = String(form.get('model') ?? '').trim() || 'diarization/default'
+		const resolved = this.db.resolveModelOrAlias(rawModel)
+		if (!resolved || !resolved.model.enabled) {
+			return this.errorResponse(404, 'model_not_found', `Diarization model not found: ${rawModel}`)
+		}
+		if (resolved.model.task !== 'diarization') {
+			return this.errorResponse(
+				400,
+				'invalid_model_task',
+				`Model '${resolved.model.id}' is a '${resolved.model.task}' model and cannot be used for /v1/audio/diarization.`,
+			)
+		}
+
+		const { model, aliasUsed } = resolved
+		const prefixField = form.get('prefix')
+		const prefix =
+			typeof prefixField === 'string' && prefixField.trim() ? prefixField.trim() : 'speaker'
+		const audioBytes = new Uint8Array(await file.arrayBuffer())
+
+		let diarResult: NormalizedDiarizationResult
+		let queueMs = 0
+		try {
+			const exec = await this.runtimes.executeOnModel(model, async (ctx, driver) => {
+				if (!driver.diarize) {
+					throw new Error(`Driver ${driver.kind} does not support diarization`)
+				}
+				return driver.diarize(
+					{
+						audioBytes,
+						filename: file.name || 'audio.wav',
+						mimeType: file.type || 'audio/wav',
+						prefix,
+					},
+					ctx,
+				)
+			})
+			diarResult = exec.result
+			queueMs = exec.queueMs
+		} catch (error) {
+			const totalMs = performance.now() - startedAt
+			const msg = error instanceof Error ? error.message : String(error)
+			const httpStatus =
+				error instanceof WorkerHttpError
+					? error.httpStatus
+					: error instanceof MemoryBudgetError
+						? 503
+						: 500
+			this.db.recordUsageEvent({
+				id: randomUUID(),
+				requestId,
+				task: 'diarization',
+				modelId: model.id,
+				aliasUsed,
+				runtimeId: model.runtimeId,
+				caller,
+				voiceId: null,
+				status: 'error',
+				httpStatus,
+				audioDurationMs: null,
+				inputChars: null,
+				outputChars: null,
+				outputBytes: null,
+				queueMs: Number(queueMs.toFixed(2)),
+				decodeMs: null,
+				totalMs: Number(totalMs.toFixed(2)),
+				rtfx: null,
+				warnings: [],
+				errorMessage: this.sanitizeMessage(msg),
+				createdAt: new Date().toISOString(),
+			})
+			throw error
+		}
+
+		const totalMs = performance.now() - startedAt
+		const audioDurationMs = Math.round(diarResult.durationSec * 1000)
+		const rtfx =
+			diarResult.decodeMs > 0 && audioDurationMs > 0
+				? Number((audioDurationMs / diarResult.decodeMs).toFixed(2))
+				: null
+
+		this.db.recordUsageEvent({
+			id: randomUUID(),
+			requestId,
+			task: 'diarization',
+			modelId: model.id,
+			aliasUsed,
+			runtimeId: model.runtimeId,
+			caller,
+			voiceId: null,
+			status: 'ok',
+			httpStatus: 200,
+			audioDurationMs,
+			inputChars: null,
+			outputChars: null,
+			outputBytes: null,
+			queueMs: Number(queueMs.toFixed(2)),
+			decodeMs: Number(diarResult.decodeMs.toFixed(2)),
+			totalMs: Number(totalMs.toFixed(2)),
+			rtfx,
+			warnings: diarResult.warnings,
+			errorMessage: null,
+			createdAt: new Date().toISOString(),
+		})
+
+		const headers: Record<string, string> = {
+			'X-Decode-Ms': diarResult.decodeMs.toFixed(2),
+			'X-Kiwy-Queue-Ms': queueMs.toFixed(2),
+			'X-Kiwy-Model': model.id,
+			'X-Kiwy-Runtime': model.runtimeId,
+			'X-Kiwy-Request-Id': requestId,
+		}
+		if (diarResult.warnings.length > 0) {
+			headers['X-Kiwy-Warnings'] = diarResult.warnings.join(',')
+		}
+
+		const payload: DiarizationResponse = {
+			task: 'diarization',
+			model: model.id,
+			duration: diarResult.durationSec,
+			speakers: diarResult.speakers,
+			segments: diarResult.segments,
+		}
+		return this.jsonResponse(payload, 200, headers)
+	}
+
+	private validateDiarizationStreamRequest(
+		url: URL,
+	): { ok: true; model: ModelRow; aliasUsed: string | null } | { ok: false; response: Response } {
+		const rawModel = url.searchParams.get('model')?.trim() || 'diarization/default'
+		const resolved = this.db.resolveModelOrAlias(rawModel)
+		if (!resolved || !resolved.model.enabled) {
+			return {
+				ok: false,
+				response: this.errorResponse(
+					404,
+					'model_not_found',
+					`Diarization model not found: ${rawModel}`,
+				),
+			}
+		}
+		if (resolved.model.task !== 'diarization') {
+			return {
+				ok: false,
+				response: this.errorResponse(
+					400,
+					'invalid_model_task',
+					`Model '${resolved.model.id}' is a '${resolved.model.task}' model and cannot be used for /v1/audio/diarization/realtime.`,
+				),
+			}
+		}
+		const caps = resolved.model.capabilities as DiarizationCapabilities
+		if (!caps.streaming) {
+			return {
+				ok: false,
+				response: this.errorResponse(
+					400,
+					'streaming_not_supported',
+					`Model '${resolved.model.id}' does not support realtime diarization streaming.`,
+				),
+			}
+		}
+		return { ok: true, model: resolved.model, aliasUsed: resolved.aliasUsed }
+	}
+
+	async prepareDiarizationStream(
+		req: Request,
+	): Promise<{ ok: true; ctx: DiarizationStreamContext } | { ok: false; response: Response }> {
+		const url = new URL(req.url)
+		const validation = this.validateDiarizationStreamRequest(url)
+		if (!validation.ok) return validation
+
+		const rawSr = Number(url.searchParams.get('sampleRate') ?? 16000)
+		const sampleRate = Number.isFinite(rawSr) && rawSr >= 8000 ? Math.round(rawSr) : 16000
+		const rawMinSwitch = Number(url.searchParams.get('minSwitchMs') ?? 450)
+		const minSwitchMs =
+			Number.isFinite(rawMinSwitch) && rawMinSwitch >= 0 ? Math.round(rawMinSwitch) : 450
+		const sessionId =
+			url.searchParams.get('session_id')?.trim() ||
+			url.searchParams.get('meeting_id')?.trim() ||
+			`sess-${randomUUID().slice(0, 8)}`
+		const prefix = url.searchParams.get('prefix')?.trim() || 'speaker'
+
+		try {
+			const lease = await this.runtimes.acquireStream(validation.model)
+			return {
+				ok: true,
+				ctx: {
+					lease,
+					aliasUsed: validation.aliasUsed,
+					caller: resolveCaller(req),
+					requestId: `req-${randomUUID().slice(0, 12)}`,
+					sessionId,
+					sampleRate,
+					prefix,
+					minSwitchMs,
+					startedAt: performance.now(),
+					pcmBytesReceived: 0,
+					upstream: null,
+					pendingFrames: [],
+					mockChunkIndex: 0,
+					closed: false,
+				},
+			}
+		} catch (error) {
+			if (error instanceof MemoryBudgetError) {
+				return {
+					ok: false,
+					response: this.errorResponse(503, 'memory_budget_exceeded', error.message, {
+						requiredMb: error.requiredMb,
+						availableMb: Math.round(error.availableMb),
+						activeRuntimes: error.activeRuntimes,
+					}),
+				}
+			}
+			const msg = error instanceof Error ? error.message : String(error)
+			return { ok: false, response: this.errorResponse(500, 'stream_init_failed', msg) }
+		}
+	}
+
+	finalizeDiarizationStream(ctx: DiarizationStreamContext, errorMessage?: string | null): void {
+		if (ctx.closed) return
+		ctx.closed = true
+		if (ctx.upstream) {
+			try {
+				if (
+					ctx.upstream.readyState === WebSocket.OPEN ||
+					ctx.upstream.readyState === WebSocket.CONNECTING
+				) {
+					ctx.upstream.close(1000, 'client closed')
+				}
+			} catch {
+				// Upstream already closed.
+			}
+			ctx.upstream = null
+		}
+		ctx.lease.release()
+		const totalMs = Number((performance.now() - ctx.startedAt).toFixed(2))
+		const audioDurationMs = Math.round((ctx.pcmBytesReceived / (ctx.sampleRate * 2)) * 1000)
+		this.db.recordUsageEvent({
+			id: randomUUID(),
+			requestId: ctx.requestId,
+			task: 'diarization',
+			modelId: ctx.lease.model.id,
+			aliasUsed: ctx.aliasUsed,
+			runtimeId: ctx.lease.runtime.id,
+			caller: ctx.caller,
+			voiceId: null,
+			status: errorMessage ? 'error' : 'ok',
+			httpStatus: errorMessage ? 500 : 101,
+			audioDurationMs,
+			inputChars: null,
+			outputChars: null,
+			outputBytes: null,
+			queueMs: 0,
+			decodeMs: null,
+			totalMs,
+			rtfx: null,
+			warnings: [],
+			errorMessage: errorMessage ? this.sanitizeMessage(errorMessage) : null,
+			createdAt: new Date().toISOString(),
+		})
+	}
+
 	private streamRuntimeLogs(runtimeId: string): Response {
 		const encoder = new TextEncoder()
 		let unsubscribe: (() => void) | null = null
@@ -1445,9 +1980,26 @@ export class KiwyApp {
 	}
 }
 
+export interface DiarizationStreamContext {
+	lease: StreamLease
+	aliasUsed: string | null
+	caller: string
+	requestId: string
+	sessionId: string
+	sampleRate: number
+	prefix: string
+	minSwitchMs: number
+	startedAt: number
+	pcmBytesReceived: number
+	upstream: WebSocket | null
+	pendingFrames: Array<string | Uint8Array>
+	mockChunkIndex: number
+	closed: boolean
+}
+
 export interface RunningKiwyServer {
 	app: KiwyApp
-	server: ReturnType<typeof Bun.serve>
+	server: Bun.Server<DiarizationStreamContext>
 	baseUrl: string
 	port: number
 	stop: () => Promise<void>
@@ -1461,10 +2013,116 @@ export function startKiwyServer(
 		throw new Error(`Kiwy is loopback-only and refuses non-loopback host: ${host}`)
 	}
 	const app = new KiwyApp(options)
-	const server = Bun.serve({
+	const server = Bun.serve<DiarizationStreamContext>({
 		hostname: host,
 		port: options.port ?? 37070,
-		fetch: (req) => app.handleRequest(req),
+		fetch: async (req, srv) => {
+			const url = new URL(req.url)
+			if (
+				url.pathname === '/v1/audio/diarization/realtime' &&
+				req.headers.get('upgrade')?.toLowerCase() === 'websocket'
+			) {
+				const prepared = await app.prepareDiarizationStream(req)
+				if (!prepared.ok) {
+					return prepared.response
+				}
+				const upgraded = srv.upgrade(req, { data: prepared.ctx })
+				if (!upgraded) {
+					app.finalizeDiarizationStream(prepared.ctx, 'WebSocket upgrade failed')
+					return new Response(
+						JSON.stringify({
+							error: { code: 'upgrade_failed', message: 'WebSocket upgrade failed' },
+						}),
+						{ status: 426, headers: { 'Content-Type': 'application/json; charset=utf-8' } },
+					)
+				}
+				return undefined
+			}
+			return app.handleRequest(req)
+		},
+		websocket: {
+			open(ws) {
+				const ctx = ws.data
+				if (ctx.lease.inProcess) return
+				const upstreamUrl = new URL(
+					'/v1/audio/diarization/realtime',
+					ctx.lease.baseUrl.replace(/^http/, 'ws'),
+				)
+				upstreamUrl.searchParams.set('session_id', ctx.sessionId)
+				upstreamUrl.searchParams.set('sampleRate', String(ctx.sampleRate))
+				upstreamUrl.searchParams.set('prefix', ctx.prefix)
+				upstreamUrl.searchParams.set('minSwitchMs', String(ctx.minSwitchMs))
+				upstreamUrl.searchParams.set('weight_dir', ctx.lease.weightAbsDir)
+
+				const upstream = new WebSocket(upstreamUrl.toString())
+				ctx.upstream = upstream
+				upstream.addEventListener('open', () => {
+					for (const frame of ctx.pendingFrames.splice(0)) {
+						upstream.send(frame)
+					}
+				})
+				upstream.addEventListener('message', (event) => {
+					if (ctx.closed) return
+					if (typeof event.data === 'string') {
+						ws.send(app.sanitizeOutgoing(event.data))
+					} else if (event.data instanceof ArrayBuffer) {
+						ws.send(new Uint8Array(event.data))
+					}
+				})
+				upstream.addEventListener('error', () => {
+					if (ctx.closed) return
+					ws.send(
+						JSON.stringify({
+							type: 'error',
+							message: 'Upstream diarization worker connection error',
+						}),
+					)
+					app.finalizeDiarizationStream(ctx, 'Upstream diarization worker connection error')
+					ws.close(1011, 'upstream error')
+				})
+				upstream.addEventListener('close', (event) => {
+					if (ctx.closed) return
+					app.finalizeDiarizationStream(ctx)
+					const closeCode = event.code === 1005 ? 1000 : event.code
+					ws.close(closeCode, app.sanitizeOutgoing(event.reason || ''))
+				})
+			},
+			message(ws, message) {
+				const ctx = ws.data
+				if (typeof message !== 'string') {
+					const bytes =
+						message instanceof Uint8Array
+							? new Uint8Array(message)
+							: new Uint8Array(message as ArrayBufferLike)
+					if (bytes.byteLength > 8) {
+						ctx.pcmBytesReceived += bytes.byteLength - 8
+					}
+					if (ctx.lease.inProcess) {
+						handleMockDiarizationBinaryFrame(ws, ctx, bytes)
+						return
+					}
+					if (ctx.upstream && ctx.upstream.readyState === WebSocket.OPEN) {
+						ctx.upstream.send(bytes)
+					} else {
+						ctx.pendingFrames.push(bytes)
+					}
+					return
+				}
+
+				if (ctx.lease.inProcess) {
+					handleMockDiarizationControlMessage(ws, ctx, message)
+					return
+				}
+				if (ctx.upstream && ctx.upstream.readyState === WebSocket.OPEN) {
+					ctx.upstream.send(message)
+				} else {
+					ctx.pendingFrames.push(message)
+				}
+			},
+			close(ws) {
+				app.finalizeDiarizationStream(ws.data)
+			},
+		},
 	})
 	const actualPort = server.port ?? options.port ?? 37070
 	const baseUrl = `http://${host}:${actualPort}`
@@ -1478,6 +2136,59 @@ export function startKiwyServer(
 			server.stop(true)
 			await app.close()
 		},
+	}
+}
+
+function handleMockDiarizationBinaryFrame(
+	ws: Bun.ServerWebSocket<DiarizationStreamContext>,
+	ctx: DiarizationStreamContext,
+	bytes: Uint8Array,
+): void {
+	if (bytes.byteLength < 10) return
+	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+	const offsetMs = Number(view.getBigUint64(0, true))
+	const sampleCount = Math.floor((bytes.byteLength - 8) / 2)
+	const durationMs = Math.max(100, Math.round((sampleCount / ctx.sampleRate) * 1000))
+	const localSpeaker = ctx.mockChunkIndex % 2
+	const globalSpeaker = `${ctx.prefix}-${localSpeaker + 1}`
+	ctx.mockChunkIndex += 1
+
+	ws.send(
+		JSON.stringify({
+			type: 'diar_segment',
+			startMs: offsetMs,
+			endMs: offsetMs + durationMs,
+			localSpeaker,
+			globalSpeaker,
+			overlap: false,
+		}),
+	)
+	ws.send(
+		JSON.stringify({
+			type: 'speaker_active',
+			speaker: globalSpeaker,
+			startMs: offsetMs,
+			endMs: offsetMs + durationMs,
+			overlap: false,
+		}),
+	)
+}
+
+function handleMockDiarizationControlMessage(
+	ws: Bun.ServerWebSocket<DiarizationStreamContext>,
+	ctx: DiarizationStreamContext,
+	raw: string,
+): void {
+	try {
+		const msg = JSON.parse(raw) as { type?: string }
+		if (msg.type === 'flush') {
+			ws.send(JSON.stringify({ type: 'flushed' }))
+		} else if (msg.type === 'reset') {
+			ctx.mockChunkIndex = 0
+			ws.send(JSON.stringify({ type: 'reset_ok' }))
+		}
+	} catch {
+		// Ignore malformed control frames.
 	}
 }
 

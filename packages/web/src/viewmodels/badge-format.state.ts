@@ -79,6 +79,8 @@ const DRIVER_LABELS: Record<DriverKind, string> = {
 	'mlx-whisper': 'MLX Whisper',
 	'mlx-audio-stt': 'MLX-Audio STT',
 	'mlx-audio-aligner': 'MLX-Audio Aligner',
+	'mlx-audio-jev': 'MLX-Audio Jev',
+	'mlx-audio-diarizer': 'MLX-Audio Diarizer',
 	'fish-drama': 'Fish Drama',
 	'mlx-audio-tts': 'MLX-Audio TTS',
 	mock: 'Mock',

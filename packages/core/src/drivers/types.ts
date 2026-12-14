@@ -1,6 +1,9 @@
 import type {
 	AlignmentDiagnostics,
 	AlignmentWordTiming,
+	AudioDecisionAnswer,
+	AudioDecisionQuery,
+	DiarizationSegmentEntry,
 	DriverKind,
 	OpenAiWordTiming,
 	SttCapabilities,
@@ -88,6 +91,37 @@ export interface NormalizedAlignmentResult {
 	warnings: string[]
 }
 
+export interface NormalizedAudioDecisionRequest {
+	audioBytes: Uint8Array
+	filename: string
+	mimeType: string
+	queries: AudioDecisionQuery[]
+}
+
+export interface NormalizedAudioDecisionResult {
+	model: string
+	durationSec: number
+	results: AudioDecisionAnswer[]
+	decodeMs: number
+	warnings: string[]
+}
+
+export interface NormalizedDiarizationRequest {
+	audioBytes: Uint8Array
+	filename: string
+	mimeType: string
+	prefix?: string
+}
+
+export interface NormalizedDiarizationResult {
+	model: string
+	durationSec: number
+	speakers: string[]
+	segments: DiarizationSegmentEntry[]
+	decodeMs: number
+	warnings: string[]
+}
+
 export class WorkerHttpError extends Error {
 	readonly httpStatus: number
 	readonly code: string
@@ -112,6 +146,14 @@ export interface RuntimeDriver {
 		req: NormalizedAlignmentRequest,
 		ctx: DriverCallContext,
 	): Promise<NormalizedAlignmentResult>
+	decide?(
+		req: NormalizedAudioDecisionRequest,
+		ctx: DriverCallContext,
+	): Promise<NormalizedAudioDecisionResult>
+	diarize?(
+		req: NormalizedDiarizationRequest,
+		ctx: DriverCallContext,
+	): Promise<NormalizedDiarizationResult>
 	unload?(ctx: DriverCallContext): Promise<void>
 }
 
@@ -231,4 +273,79 @@ export function parseAlignmentUnits(raw: string): string[] {
 		units.push(item)
 	}
 	return units
+}
+
+const VALID_DECISION_TASKS = new Set(['choice', 'noul', 'score'])
+
+export function parseAudioDecisionQueries(raw: string): AudioDecisionQuery[] {
+	let parsed: unknown
+	try {
+		parsed = JSON.parse(raw)
+	} catch {
+		throw new WorkerHttpError(400, 'invalid_queries', 'queries must be a valid JSON array')
+	}
+	if (!Array.isArray(parsed) || parsed.length === 0) {
+		throw new WorkerHttpError(400, 'invalid_queries', 'queries must be a non-empty JSON array')
+	}
+	const out: AudioDecisionQuery[] = []
+	for (let i = 0; i < parsed.length; i += 1) {
+		const item = parsed[i]
+		if (!item || typeof item !== 'object' || Array.isArray(item)) {
+			throw new WorkerHttpError(400, 'invalid_queries', `queries[${i}] must be an object`)
+		}
+		const rec = item as Record<string, unknown>
+		const task = typeof rec.task === 'string' ? rec.task.trim().toLowerCase() : ''
+		if (!VALID_DECISION_TASKS.has(task)) {
+			throw new WorkerHttpError(
+				400,
+				'invalid_queries',
+				`queries[${i}].task must be choice, noul, or score`,
+			)
+		}
+		const question = typeof rec.question === 'string' ? rec.question.trim() : ''
+		if (!question) {
+			throw new WorkerHttpError(
+				400,
+				'invalid_queries',
+				`queries[${i}].question must be a non-empty string`,
+			)
+		}
+		const id = typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : `q${i + 1}`
+		const query: AudioDecisionQuery = {
+			id,
+			task: task as AudioDecisionQuery['task'],
+			question,
+		}
+		if (task === 'choice') {
+			const criteria = rec.criteria
+			if (
+				!Array.isArray(criteria) ||
+				criteria.length < 2 ||
+				!criteria.every((c) => typeof c === 'string' && c.trim().length > 0)
+			) {
+				throw new WorkerHttpError(
+					400,
+					'invalid_queries',
+					`queries[${i}].criteria must contain at least 2 non-empty strings`,
+				)
+			}
+			query.criteria = criteria.map((c) => String(c).trim())
+		} else if (task === 'score' && rec.scoreValues !== undefined) {
+			const vals = rec.scoreValues
+			if (
+				!Array.isArray(vals) ||
+				vals.length === 0 ||
+				!vals.every((v) => typeof v === 'number' && Number.isFinite(v))
+			) {
+				throw new WorkerHttpError(
+					400,
+					'invalid_queries',
+					`queries[${i}].scoreValues must be a non-empty numeric array`,
+				)
+			}
+			query.scoreValues = vals
+		}
+		out.push(query)
+	}
+	return out
 }

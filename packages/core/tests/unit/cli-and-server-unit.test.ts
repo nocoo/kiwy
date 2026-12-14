@@ -453,6 +453,211 @@ describe('CLI runner and KiwyApp HTTP handlers (unit)', () => {
 				).status,
 			).toBe(200)
 
+			// Audio decision (/v1/audio/decisions) + guards + smoke
+			const decForm = new FormData()
+			decForm.append('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'd.wav')
+			decForm.append(
+				'queries',
+				JSON.stringify([
+					{ id: 'emo', task: 'choice', question: 'Emotion?', criteria: ['Neutral', 'Happy'] },
+					{ id: 'conflict', task: 'noul', question: 'Conflict?' },
+					{ id: 'energy', task: 'score', question: 'Energy?', scoreValues: [1, 2, 3] },
+				]),
+			)
+			const decRes = await app.handleRequest(
+				new Request('http://127.0.0.1/v1/audio/decisions', {
+					method: 'POST',
+					headers: { 'X-Kiwy-Caller': 'roso-unit' },
+					body: decForm,
+				}),
+			)
+			expect(decRes.status).toBe(200)
+			const decBody = (await decRes.json()) as {
+				task: string
+				results: Array<{ id: string; task: string }>
+			}
+			expect(decBody.task).toBe('audio_decision')
+			expect(decBody.results.map((r) => r.id)).toEqual(['emo', 'conflict', 'energy'])
+
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/audio/decisions', {
+							method: 'POST',
+							body: new FormData(),
+						}),
+					)
+				).status,
+			).toBe(400)
+
+			const missingQForm = new FormData()
+			missingQForm.append('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'm.wav')
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/audio/decisions', {
+							method: 'POST',
+							body: missingQForm,
+						}),
+					)
+				).status,
+			).toBe(400)
+
+			const badDecModelForm = new FormData()
+			badDecModelForm.append(
+				'file',
+				new Blob([new Uint8Array(wav)], { type: 'audio/wav' }),
+				'm.wav',
+			)
+			badDecModelForm.append('model', 'missing-model')
+			badDecModelForm.append('queries', '[{"task":"noul","question":"q"}]')
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/audio/decisions', {
+							method: 'POST',
+							body: badDecModelForm,
+						}),
+					)
+				).status,
+			).toBe(404)
+
+			const wrongDecTaskForm = new FormData()
+			wrongDecTaskForm.append(
+				'file',
+				new Blob([new Uint8Array(wav)], { type: 'audio/wav' }),
+				'm.wav',
+			)
+			wrongDecTaskForm.append('model', 'stt/default')
+			wrongDecTaskForm.append('queries', '[{"task":"noul","question":"q"}]')
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/audio/decisions', {
+							method: 'POST',
+							body: wrongDecTaskForm,
+						}),
+					)
+				).status,
+			).toBe(400)
+
+			const longJevWav = createSyntheticWav({ durationMs: 31_000, sampleRate: 8000 })
+			const longJevForm = new FormData()
+			longJevForm.append(
+				'file',
+				new Blob([new Uint8Array(longJevWav)], { type: 'audio/wav' }),
+				'long.wav',
+			)
+			longJevForm.append('queries', '[{"task":"noul","question":"q"}]')
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/audio/decisions', {
+							method: 'POST',
+							body: longJevForm,
+						}),
+					)
+				).status,
+			).toBe(400)
+
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/api/runtimes/mock-jev-rt/smoke', { method: 'POST' }),
+					)
+				).status,
+			).toBe(200)
+
+			// Batch & realtime diarization (/v1/audio/diarization & /v1/audio/diarization/realtime) + smoke
+			const diarForm = new FormData()
+			diarForm.append('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'diar.wav')
+			diarForm.append('prefix', 'spk')
+			const diarRes = await app.handleRequest(
+				new Request('http://127.0.0.1/v1/audio/diarization', {
+					method: 'POST',
+					headers: { 'X-Kiwy-Caller': 'roso-unit' },
+					body: diarForm,
+				}),
+			)
+			expect(diarRes.status).toBe(200)
+			const diarBody = (await diarRes.json()) as { speakers: string[]; segments: unknown[] }
+			expect(diarBody.speakers).toEqual(['spk-1', 'spk-2'])
+			expect(diarBody.segments.length).toBe(2)
+
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/audio/diarization', {
+							method: 'POST',
+							body: new FormData(),
+						}),
+					)
+				).status,
+			).toBe(400)
+
+			const badDiarModelForm = new FormData()
+			badDiarModelForm.append(
+				'file',
+				new Blob([new Uint8Array(wav)], { type: 'audio/wav' }),
+				'd.wav',
+			)
+			badDiarModelForm.append('model', 'missing-diar')
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/audio/diarization', {
+							method: 'POST',
+							body: badDiarModelForm,
+						}),
+					)
+				).status,
+			).toBe(404)
+
+			const wrongDiarTaskForm = new FormData()
+			wrongDiarTaskForm.append(
+				'file',
+				new Blob([new Uint8Array(wav)], { type: 'audio/wav' }),
+				'd.wav',
+			)
+			wrongDiarTaskForm.append('model', 'stt/default')
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/audio/diarization', {
+							method: 'POST',
+							body: wrongDiarTaskForm,
+						}),
+					)
+				).status,
+			).toBe(400)
+
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/api/runtimes/mock-diar-rt/smoke', { method: 'POST' }),
+					)
+				).status,
+			).toBe(200)
+
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/audio/diarization/realtime?model=missing-diar'),
+					)
+				).status,
+			).toBe(404)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/audio/diarization/realtime?model=stt/default'),
+					)
+				).status,
+			).toBe(400)
+			expect(
+				(await app.handleRequest(new Request('http://127.0.0.1/v1/audio/diarization/realtime')))
+					.status,
+			).toBe(426)
+
 			// Voices upload + Range audio + auto-transcribe + patch + delete
 			const vForm = new FormData()
 			vForm.append('id', 'test-voice')
@@ -610,6 +815,30 @@ describe('CLI runner and KiwyApp HTTP handlers (unit)', () => {
 				const pcmBytes = new Uint8Array(await pcmRes.arrayBuffer())
 				expect(pcmBytes.byteLength).toBeGreaterThan(0)
 				expect(pcmBytes.byteLength % 2).toBe(0)
+
+				// Exercise in-process mock WS diarization on liveSrv
+				const mockWsUrl = `${liveSrv.baseUrl.replace('http://', 'ws://')}/v1/audio/diarization/realtime?session_id=unit-mock&prefix=speaker`
+				const mockWsEvents: Array<Record<string, unknown>> = []
+				await new Promise<void>((resolve, reject) => {
+					const ws = new WebSocket(mockWsUrl)
+					const frame = new Uint8Array(8 + 640)
+					new DataView(frame.buffer).setBigUint64(0, 500n, true)
+					ws.onopen = () => {
+						ws.send(frame)
+						ws.send(JSON.stringify({ type: 'reset' }))
+						ws.send(JSON.stringify({ type: 'flush' }))
+					}
+					ws.onmessage = (ev) => {
+						const parsed = JSON.parse(String(ev.data)) as Record<string, unknown>
+						mockWsEvents.push(parsed)
+						if (parsed.type === 'flushed') ws.close(1000)
+					}
+					ws.onclose = () => resolve()
+					ws.onerror = () => reject(new Error('mock ws error'))
+				})
+				expect(mockWsEvents.some((e) => e.type === 'diar_segment')).toBe(true)
+				expect(mockWsEvents.some((e) => e.type === 'reset_ok')).toBe(true)
+				expect(mockWsEvents.some((e) => e.type === 'flushed')).toBe(true)
 			} finally {
 				await liveSrv.stop()
 			}
@@ -853,6 +1082,166 @@ describe('CLI runner and KiwyApp HTTP handlers (unit)', () => {
 					)
 				).status,
 			).toBe(404)
+
+			// Exercise real upstream WebSocket proxy path (non-inProcess runtime) + host path sanitization
+			const proxyHomeDir = join(tempDir, 'proxy-home')
+			const upstreamReceived: string[] = []
+			const fakeUpstream = Bun.serve({
+				hostname: '127.0.0.1',
+				port: 0,
+				fetch(req, srv) {
+					const u = new URL(req.url)
+					if (u.pathname === '/health') {
+						return new Response(
+							JSON.stringify({ status: 'ok', loadedModels: ['upstream-diar'], vramMb: 120 }),
+							{ headers: { 'Content-Type': 'application/json' } },
+						)
+					}
+					if (u.pathname === '/v1/audio/diarization/realtime') {
+						if (srv.upgrade(req)) return undefined
+					}
+					return new Response('not found', { status: 404 })
+				},
+				websocket: {
+					message(ws, msg) {
+						if (typeof msg === 'string') {
+							upstreamReceived.push(msg)
+							ws.send(
+								JSON.stringify({
+									type: 'flushed',
+									leak: `${join(proxyHomeDir, 'weights')}/secret`,
+								}),
+							)
+						} else {
+							upstreamReceived.push(`bin:${(msg as Uint8Array).byteLength}`)
+							ws.send(
+								JSON.stringify({
+									type: 'diar_segment',
+									startMs: 0,
+									endMs: 500,
+									localSpeaker: 0,
+									globalSpeaker: 'speaker-1',
+									overlap: false,
+								}),
+							)
+						}
+					},
+				},
+			})
+
+			const proxySrv = startKiwyServer({
+				homeDir: proxyHomeDir,
+				port: 0,
+				mockWorkers: false,
+				seedMock: false,
+			})
+			try {
+				const nowIso = new Date().toISOString()
+				const wAsset = proxySrv.app.db.getWeightAsset('proxy-w')
+				if (!wAsset) {
+					const snapDir = join(proxySrv.app.paths.weightsDir, 'snapshots', 'proxy-w', 'v1')
+					mkdirSync(snapDir, { recursive: true })
+					writeFileSync(join(snapDir, 'config.json'), '{}')
+					proxySrv.app.db.upsertWeightAsset({
+						id: 'proxy-w',
+						displayName: 'Proxy W',
+						sourceKind: 'local_import',
+						sourceRepo: 'local/proxy-w',
+						activeRevision: 'v1',
+						latestRemoteRevision: null,
+						quantization: '8bit',
+						license: 'MIT',
+						sizeBytes: 2,
+						fileCount: 1,
+						manifestSha256: null,
+						storageRelPath: 'snapshots/proxy-w/v1',
+						status: 'installed',
+						installedAt: nowIso,
+						verifiedAt: nowIso,
+						updatedAt: nowIso,
+					})
+				}
+				proxySrv.app.db.upsertRuntime({
+					id: 'proxy-diar-rt',
+					displayName: 'Proxy Diarizer',
+					driver: 'mlx-audio-diarizer',
+					kind: 'diarization',
+					venvRelPath: 'mlx-audio-diarizer',
+					host: '127.0.0.1',
+					port: fakeUpstream.port ?? 18186,
+					residency: 'ondemand',
+					idleUnloadSec: 600,
+					estResidentMb: 120,
+					estPeakMb: 200,
+					config: {},
+					enabled: true,
+					createdAt: nowIso,
+					updatedAt: nowIso,
+				})
+				proxySrv.app.db.upsertModel({
+					id: 'upstream-diar',
+					displayName: 'Upstream Diar',
+					task: 'diarization',
+					family: 'Nemotron',
+					vendor: 'nvidia',
+					runtimeId: 'proxy-diar-rt',
+					weightAssetId: 'proxy-w',
+					upstreamModelRef: 'upstream-diar',
+					capabilities: {
+						task: 'diarization',
+						batch: true,
+						streaming: true,
+						maxSpeakers: 8,
+						supportsOverlap: true,
+						supportsEmbeddings: true,
+						frameStepMs: 80,
+					},
+					defaults: {},
+					enabled: true,
+					createdAt: nowIso,
+					updatedAt: nowIso,
+				})
+				// Pre-initialize runtime state via listPublicRuntimes, then mark ready pointing at fakeUpstream
+				proxySrv.app.runtimes.listPublicRuntimes()
+				const rtState = (
+					proxySrv.app.runtimes as unknown as {
+						states: Map<string, { status: string; loadedModels: string[] }>
+					}
+				).states.get('proxy-diar-rt')
+				if (rtState) {
+					rtState.status = 'ready'
+					rtState.loadedModels = ['upstream-diar']
+				}
+
+				const wsUrl = `${proxySrv.baseUrl.replace('http://', 'ws://')}/v1/audio/diarization/realtime?model=upstream-diar&session_id=proxy-1&prefix=speaker`
+				const wsEvents: Array<Record<string, unknown>> = []
+				await new Promise<void>((resolve, reject) => {
+					const ws = new WebSocket(wsUrl)
+					const frame = new Uint8Array(8 + 640)
+					new DataView(frame.buffer).setBigUint64(0, 0n, true)
+					ws.onopen = () => {
+						ws.send(frame)
+						ws.send(JSON.stringify({ type: 'flush' }))
+					}
+					ws.onmessage = (ev) => {
+						const parsed = JSON.parse(String(ev.data)) as Record<string, unknown>
+						wsEvents.push(parsed)
+						if (parsed.type === 'flushed') {
+							ws.close(1000)
+						}
+					}
+					ws.onclose = () => resolve()
+					ws.onerror = () => reject(new Error('proxy ws error'))
+				})
+
+				expect(upstreamReceived.some((x) => x.startsWith('bin:'))).toBe(true)
+				expect(wsEvents.some((e) => e.type === 'diar_segment')).toBe(true)
+				const flushedEv = wsEvents.find((e) => e.type === 'flushed')
+				expect(String(flushedEv?.leak ?? '')).not.toContain(proxySrv.app.paths.weightsDir)
+			} finally {
+				await proxySrv.stop()
+				fakeUpstream.stop(true)
+			}
 		} finally {
 			await app.close()
 		}

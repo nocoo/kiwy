@@ -324,6 +324,60 @@ describe('Web MVVM zero-DOM ViewModels', () => {
 			label: 'Sync ≤ 160 Tok',
 			tone: 'warning',
 		})
+		expect(
+			summarizeCapabilities({
+				...sampleAlignment,
+				id: 'qwen-audio-3.1-jev-4bit',
+				task: 'audio_decision',
+				capabilities: {
+					task: 'audio_decision',
+					tasks: ['choice', 'noul', 'score'],
+					maxDurationSec: 30,
+					supportsBatchQueries: true,
+					languages: ['zh', 'en'],
+				},
+			}),
+		).toEqual([
+			{ label: 'choice/noul/score', tone: 'info' },
+			{ label: 'Max 30s', tone: 'neutral' },
+			{ label: 'Batch Queries', tone: 'success' },
+		])
+		expect(
+			summarizeCapabilities({
+				...sampleAlignment,
+				id: 'nemotron-3-diarization-8bit',
+				task: 'diarization',
+				capabilities: {
+					task: 'diarization',
+					batch: true,
+					streaming: true,
+					maxSpeakers: 8,
+					supportsOverlap: true,
+					supportsEmbeddings: true,
+					frameStepMs: 80,
+				},
+			}),
+		).toEqual([
+			{ label: 'Streaming', tone: 'success' },
+			{ label: 'Up to 8 Speakers', tone: 'info' },
+			{ label: 'Overlap', tone: 'neutral' },
+		])
+		expect(
+			summarizeCapabilities({
+				...sampleAlignment,
+				id: 'batch-diarizer',
+				task: 'diarization',
+				capabilities: {
+					task: 'diarization',
+					batch: true,
+					streaming: false,
+					maxSpeakers: 4,
+					supportsOverlap: false,
+					supportsEmbeddings: false,
+					frameStepMs: 80,
+				},
+			}),
+		).toContainEqual({ label: 'Batch Only', tone: 'neutral' })
 		expect(runtimeStatusTone('ready')).toBe('success')
 		expect(runtimeStatusTone('busy')).toBe('warning')
 		expect(runtimeStatusTone('starting')).toBe('warning')

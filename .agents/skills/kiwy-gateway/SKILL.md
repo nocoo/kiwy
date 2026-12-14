@@ -11,7 +11,7 @@ Kiwy is a local-only, loopback (`127.0.0.1`) OpenAI-compatible STT & TTS gateway
 
 | Surface | URL | Purpose |
 | --- | --- | --- |
-| OpenAI Data Plane | `http://127.0.0.1:37070/v1` | `/v1/models`, `/v1/audio/transcriptions`, `/v1/audio/speech`, `/v1/audio/alignments` |
+| OpenAI Data Plane | `http://127.0.0.1:37070/v1` | `/v1/models`, `/v1/audio/transcriptions`, `/v1/audio/speech`, `/v1/audio/alignments`, `/v1/audio/decisions`, `/v1/audio/diarization`, `WS /v1/audio/diarization/realtime` |
 | Control Plane & Jobs | `http://127.0.0.1:37070/api` | `/api/live`, `/api/voices/*`, `/api/jobs/tts`, `/api/weights/*`, `/api/usage/*` |
 | Web Dashboard | `https://kiwy.dev.hexly.ai` (`:7070`) | Storage accounting, models, playground, voices, jobs, usage |
 
@@ -98,7 +98,34 @@ curl -sf -X POST http://127.0.0.1:37070/v1/audio/alignments \
 - Pass `units` (JSON `string[]`) to bypass language-specific tokenizers (essential for Japanese/Korean and Speedo MER units) and guarantee strict 1:1 output order; or pass `text` (+ optional `language`) for built-in tokenization.
 - Audio longer than `300s` returns `400 audio_too_long` (`maxDurationSec: 300`) instead of silently truncating.
 
-### 5. Reference Voices (`/api/voices`)
+### 5. Audio Decision (`POST /v1/audio/decisions`)
+
+```sh
+curl -sf -X POST http://127.0.0.1:37070/v1/audio/decisions \
+  -H "X-Kiwy-Caller: roso" \
+  -F "file=@turn.wav" \
+  -F "model=audio-decision/default" \
+  -F 'queries=[{"id":"emotion","task":"choice","question":"Emotion?","criteria":["Neutral","Happy","Frustrated"]},{"id":"conflict","task":"noul","question":"Is there conflict or tension?"}]'
+```
+
+- Logical alias `audio-decision/default` resolves to `qwen-audio-3.1-jev-4bit` (`tasks: ['choice', 'noul', 'score']`, `maxDurationSec: 30`, `supportsBatchQueries: true`).
+- Audio longer than `30s` returns `400 audio_too_long` (`maxDurationSec: 30`).
+
+### 6. Speaker Diarization (`POST /v1/audio/diarization` & `WS /v1/audio/diarization/realtime`)
+
+```sh
+# Batch diarization
+curl -sf -X POST http://127.0.0.1:37070/v1/audio/diarization \
+  -H "X-Kiwy-Caller: roso" \
+  -F "file=@meeting.wav" \
+  -F "model=diarization/default" \
+  -F "prefix=speaker"
+```
+
+- Logical alias `diarization/default` resolves to `nemotron-3-diarization-8bit` (`streaming: true`, `maxSpeakers: 8`, `supportsOverlap: true`).
+- Realtime WebSocket endpoint `ws://127.0.0.1:37070/v1/audio/diarization/realtime?model=diarization/default&session_id=<id>&sampleRate=16000&prefix=speaker&minSwitchMs=450` accepts binary `[uint64 LE offsetMs][Int16LE PCM]` frames and JSON `{"type":"flush"}`/`{"type":"reset"}` controls, emitting `diar_segment`, `speaker_active`, `speaker_merged`, `flushed`, and `reset_ok` events. Active WebSocket streams protect `mlx-audio-diarizer` from idle reaping and eviction.
+
+### 7. Reference Voices (`/api/voices`)
 
 - List voices: `GET /api/voices` (currently `lizheng`, `liufei`, `shuangkuaisisi`, `longlangmoyue`, `longyingdielin`).
 - Upload WAV via `POST /api/voices`, auto-draft transcript via `POST /api/voices/:id/transcribe` (uses local STT), and verify in `https://kiwy.dev.hexly.ai/voices` to lock SHA-256 integrity.

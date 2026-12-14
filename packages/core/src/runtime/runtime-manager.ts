@@ -50,6 +50,7 @@ interface LiveRuntimeState {
 	status: RuntimeStatus
 	pid: number | null
 	vramMb: number
+	activeStreams: number
 	lastUsedAt: string | null
 	loadedModels: string[]
 	lastError: string | null
@@ -57,6 +58,15 @@ interface LiveRuntimeState {
 	logs: RuntimeLogEntry[]
 	logListeners: Set<(entry: RuntimeLogEntry) => void>
 	queueTail: Promise<void>
+}
+
+export interface StreamLease {
+	runtime: RuntimeRow
+	model: ModelRow
+	weightAbsDir: string
+	baseUrl: string
+	inProcess: boolean
+	release: () => void
 }
 
 export interface RuntimeManagerOptions {
@@ -115,6 +125,7 @@ export class RuntimeManager {
 				status: 'stopped',
 				pid: null,
 				vramMb: 0,
+				activeStreams: 0,
 				lastUsedAt: null,
 				loadedModels: [],
 				lastError: null,
@@ -145,6 +156,7 @@ export class RuntimeManager {
 			status: state.status,
 			pid: state.pid,
 			vramMb: state.vramMb,
+			activeStreams: state.activeStreams,
 			lastUsedAt: state.lastUsedAt,
 			loadedModels: [...state.loadedModels],
 			lastError: state.lastError,
@@ -246,7 +258,8 @@ export class RuntimeManager {
 			.filter((rt) => {
 				if (rt.id === excludeId) return false
 				if (rt.residency === 'pinned') return false
-				return this.getOrInitState(rt.id).status === 'ready'
+				const st = this.getOrInitState(rt.id)
+				return st.status === 'ready' && st.activeStreams === 0
 			})
 			.sort((a, b) => {
 				const aTs = Date.parse(this.getOrInitState(a.id).lastUsedAt ?? '') || 0
@@ -384,6 +397,7 @@ export class RuntimeManager {
 		state.status = 'stopped'
 		state.pid = null
 		state.vramMb = 0
+		state.activeStreams = 0
 		state.loadedModels = []
 		this.appendLog(runtimeId, 'system', 'Runtime stopped')
 		return this.getPublicRuntime(runtime)
@@ -443,7 +457,7 @@ export class RuntimeManager {
 		for (const rt of this.db.listRuntimes()) {
 			if (rt.residency === 'pinned' || rt.idleUnloadSec <= 0) continue
 			const state = this.getOrInitState(rt.id)
-			if (state.status !== 'ready' || !state.lastUsedAt) continue
+			if (state.status !== 'ready' || state.activeStreams > 0 || !state.lastUsedAt) continue
 			const idleMs = nowMs - Date.parse(state.lastUsedAt)
 			if (idleMs >= rt.idleUnloadSec * 1000) {
 				this.appendLog(rt.id, 'system', `Idle for ${Math.round(idleMs / 1000)}s; auto-unloading`)
@@ -507,6 +521,49 @@ export class RuntimeManager {
 			throw error
 		} finally {
 			release()
+		}
+	}
+
+	async acquireStream(model: ModelRow): Promise<StreamLease> {
+		const runtime = this.db.getRuntime(model.runtimeId)
+		if (!runtime) {
+			throw new Error(`Runtime not found: ${model.runtimeId}`)
+		}
+		const weight = this.db.getWeightAsset(model.weightAssetId)
+		if (!weight) {
+			throw new Error(`Weight asset not found: ${model.weightAssetId}`)
+		}
+		await this.startRuntime(runtime.id, model)
+		const state = this.getOrInitState(runtime.id)
+		const driver = this.drivers.resolve(runtime.driver)
+		state.activeStreams += 1
+		state.lastUsedAt = new Date(this.now()).toISOString()
+		if (!state.loadedModels.includes(model.id)) {
+			state.loadedModels.push(model.id)
+		}
+		const baseUrl = `http://${runtime.host}:${runtime.port}`
+		let released = false
+		return {
+			runtime,
+			model,
+			weightAbsDir: this.weights.resolveSnapshotDir(weight),
+			baseUrl,
+			inProcess: Boolean(driver.inProcess),
+			release: () => {
+				if (released) return
+				released = true
+				state.activeStreams = Math.max(0, state.activeStreams - 1)
+				state.lastUsedAt = new Date(this.now()).toISOString()
+				if (!driver.inProcess && state.status === 'ready') {
+					void this.probeHealth(baseUrl)
+						.then((h) => {
+							if (h.ok && typeof h.vramMb === 'number' && h.vramMb > 0) {
+								state.vramMb = h.vramMb
+							}
+						})
+						.catch(() => undefined)
+				}
+			},
 		}
 	}
 }

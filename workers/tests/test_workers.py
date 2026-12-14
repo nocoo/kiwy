@@ -311,6 +311,159 @@ class StandardizedWorkersTest(unittest.TestCase):
         state.unload()
         self.assertEqual(state.loaded_models, {})
 
+    def test_mlx_audio_jev_worker_contract_and_guards(self) -> None:
+        mod = load_worker_module("mlx-audio-jev")
+        args = mod.build_arg_parser().parse_args(
+            [
+                "--port",
+                "18185",
+                "--weight-dir",
+                "/tmp/jev",
+                "--model-id",
+                "qwen-audio-3.1-jev-4bit",
+            ]
+        )
+        self.assertEqual(args.port, 18185)
+        self.assertEqual(args.max_duration_sec, 30.0)
+
+        class FakeJevModel:
+            def predict(self, *, audio: str, task: str, question: str, criteria=None, score_values=None):
+                assert audio == "/tmp/clip.wav"
+                if task == "choice":
+                    return {
+                        "answers": {
+                            "q1": {
+                                "choice": criteria[0],
+                                "probabilities": {criteria[0]: 0.91, criteria[1]: 0.09},
+                            }
+                        }
+                    }
+                if task == "noul":
+                    return {"answers": {"q1": {"noul": 0.12}}}
+                return {"answers": {"q1": {"score": 4.2, "probabilities": {"4": 0.8}}}}
+
+        state = mod.MlxAudioJevState(weight_dir="/tmp/jev", model_id="qwen-audio-3.1-jev-4bit")
+        self.assertEqual(state.health_payload()["loadedModels"], [])
+
+        queries = (
+            '[{"id":"emotion","task":"choice","question":"Tone?","criteria":["Calm","Angry"]},'
+            '{"id":"conflict","task":"noul","question":"Arguing?"},'
+            '{"id":"quality","task":"score","question":"Clarity?","scoreValues":[1,2,3,4,5]}]'
+        )
+        payload, decode_ms = mod.decide_audio(
+            state,
+            "/tmp/clip.wav",
+            queries_raw=queries,
+            loader_fn=lambda _d: FakeJevModel(),
+            probe_duration_fn=lambda _p: 4.5,
+        )
+        self.assertGreaterEqual(decode_ms, 0.0)
+        self.assertEqual(payload["task"], "audio_decision")
+        self.assertEqual(payload["duration"], 4.5)
+        self.assertEqual(len(payload["results"]), 3)
+        self.assertEqual(payload["results"][0]["choice"], "Calm")
+        self.assertAlmostEqual(payload["results"][1]["noul"], 0.12)
+        self.assertAlmostEqual(payload["results"][2]["score"], 4.2)
+        self.assertEqual(state.health_payload()["loadedModels"], ["qwen-audio-3.1-jev-4bit"])
+
+        with self.assertRaises(mod.JevHttpError) as too_long:
+            mod.decide_audio(
+                state,
+                "/tmp/long.wav",
+                queries_raw='[{"task":"noul","question":"Arguing?"}]',
+                loader_fn=lambda _d: FakeJevModel(),
+                probe_duration_fn=lambda _p: 45.0,
+            )
+        self.assertEqual(too_long.exception.status_code, 400)
+        self.assertEqual(too_long.exception.code, "audio_too_long")
+
+        with self.assertRaises(mod.JevHttpError) as bad_q:
+            mod.parse_queries_json('[{"task":"choice","question":"Tone?","criteria":["only-one"]}]')
+        self.assertEqual(bad_q.exception.code, "invalid_queries")
+
+        state.unload()
+        self.assertEqual(state.loaded_models, {})
+
+    def test_mlx_audio_diarizer_streaming_registry_and_batch_contract(self) -> None:
+        mod = load_worker_module("mlx-audio-diarizer")
+        args = mod.build_arg_parser().parse_args(
+            [
+                "--port",
+                "18186",
+                "--weight-dir",
+                "/tmp/nemotron",
+                "--model-id",
+                "nemotron-3-diarization-8bit",
+            ]
+        )
+        self.assertEqual(args.port, 18186)
+        self.assertEqual(args.preset, "very_low")
+
+        # Binary PCM frame codec
+        import struct
+
+        frame = struct.pack("<Q2h", 1200, 16384, -16384)
+        decoded = mod.decode_pcm_binary_frame(frame)
+        self.assertIsNotNone(decoded)
+        assert decoded is not None
+        self.assertEqual(decoded[0], 1200)
+        self.assertAlmostEqual(decoded[1][0], 0.5, places=3)
+        self.assertAlmostEqual(decoded[1][1], -0.5, places=3)
+        self.assertIsNone(mod.decode_pcm_binary_frame(b"short"))
+
+        # Registry re-association & turn tracker debounce
+        reg = mod.GlobalSpeakerRegistry(prefix="speaker")
+        g0, m0 = reg.observe_local_speaker(0, [1.0, 0.0, 0.0, 0.0], 16)
+        g1, m1 = reg.observe_local_speaker(1, [0.0, 1.0, 0.0, 0.0], 16)
+        self.assertEqual((g0, g1), ("speaker-1", "speaker-2"))
+        self.assertIsNone(m0)
+        self.assertIsNone(m1)
+        g2, m2 = reg.observe_local_speaker(2, [0.999, 0.01, 0.0, 0.0], 16)
+        self.assertEqual(g2, "speaker-1")
+        self.assertIsNone(m2)
+        reg.reset_local_map()
+        g_after, _ = reg.observe_local_speaker(5, [0.02, 0.998, 0.0, 0.0], 16)
+        self.assertEqual(g_after, "speaker-2")
+
+        class FakeDiarBackend:
+            loaded = True
+
+            def create_session(self, sample_rate: int = 16000, weight_dir=None):
+                return SimpleNamespace(sample_rate=sample_rate, idx=0)
+
+            def feed_pcm(self, session, pcm, offset_ms: int):
+                session.idx += 1
+                spk = 0 if session.idx == 1 else 1
+                emb = [1.0, 0.0, 0.0, 0.0] if spk == 0 else [0.0, 1.0, 0.0, 0.0]
+                return mod.EngineFeedResult(
+                    segments=[mod.RawDiarSegment(offset_ms, offset_ms + 500, spk, False)],
+                    embeddings=[mod.SpeakerEmbeddingSample(spk, emb, 16)],
+                )
+
+            def flush(self, _session):
+                return mod.EngineFeedResult()
+
+            def unload(self):
+                self.loaded = False
+
+        state = mod.MlxAudioDiarizerState(
+            weight_dir="/tmp/nemotron",
+            model_id="nemotron-3-diarization-8bit",
+            backend=FakeDiarBackend(),
+        )
+        payload, decode_ms = mod.diarize_audio_file(
+            state,
+            "/tmp/meeting.wav",
+            prefix="speaker",
+            audio_loader_fn=lambda _p: ([0.1] * 16000, 16000),
+        )
+        self.assertGreaterEqual(decode_ms, 0.0)
+        self.assertEqual(payload["task"], "diarization")
+        self.assertEqual(payload["speakers"], ["speaker-1", "speaker-2"])
+        self.assertEqual(len(payload["segments"]), 3)
+        state.unload()
+        self.assertEqual(state.health_payload()["loadedModels"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

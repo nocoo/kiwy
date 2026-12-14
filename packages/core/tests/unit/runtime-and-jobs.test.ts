@@ -126,11 +126,29 @@ describe('RuntimeManager and JobManager', () => {
 		availMb = 500
 		await expect(manager.startRuntime('mock-tts-rt')).rejects.toThrow(MemoryBudgetError)
 
+		// Active streaming lease must protect ondemand runtime from exclusive eviction and idle reaping
+		availMb = 10_000
+		const diarModel = db.getModel('nemotron-3-diarization-8bit')
+		if (!diarModel) throw new Error('missing nemotron-3-diarization-8bit')
+		const streamLease = await manager.acquireStream(diarModel)
+		expect(manager.listPublicRuntimes().find((r) => r.id === 'mock-diar-rt')?.activeStreams).toBe(1)
+		await manager.startRuntime('mock-tts-rt')
+		expect(manager.getRuntimeStatus('mock-diar-rt')).toBe('ready')
+		nowMs += 400_000
+		const reapedWhileStreaming = await manager.reapIdleRuntimes()
+		expect(reapedWhileStreaming).not.toContain('mock-diar-rt')
+		streamLease.release()
+		streamLease.release()
+		expect(manager.listPublicRuntimes().find((r) => r.id === 'mock-diar-rt')?.activeStreams).toBe(0)
+		nowMs += 700_000
+		const reapedAfterRelease = await manager.reapIdleRuntimes()
+		expect(reapedAfterRelease).toContain('mock-diar-rt')
+
 		// Restart & stopAll
 		availMb = 10_000
 		const restarted = await manager.restartRuntime('mock-stt-rt')
 		expect(restarted.status).toBe('ready')
-		expect(manager.listPublicRuntimes().length).toBe(4)
+		expect(manager.listPublicRuntimes().length).toBe(6)
 		await manager.stopAll()
 		expect(manager.getRuntimeStatus('mock-stt-rt')).toBe('stopped')
 	})
@@ -229,6 +247,10 @@ describe('RuntimeManager and JobManager', () => {
 		if (!extModel) throw new Error('missing ext-whisper')
 		await manager.executeOnModel(extModel, async () => 'done')
 		expect(manager.listPublicRuntimes().find((r) => r.id === 'ext-rt')?.vramMb).toBe(900)
+		const extLease = await manager.acquireStream(extModel)
+		expect(extLease.inProcess).toBe(false)
+		extLease.release()
+		await Bun.sleep(10)
 		await manager.stopRuntime('ext-rt')
 		expect(killed).toBe(true)
 

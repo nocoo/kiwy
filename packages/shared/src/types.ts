@@ -4,11 +4,13 @@ export type DriverKind =
 	| 'mlx-whisper'
 	| 'mlx-audio-stt'
 	| 'mlx-audio-aligner'
+	| 'mlx-audio-jev'
+	| 'mlx-audio-diarizer'
 	| 'fish-drama'
 	| 'mlx-audio-tts'
 	| 'mock'
 
-export type RuntimeKind = 'stt' | 'tts' | 'alignment' | 'both'
+export type RuntimeKind = 'stt' | 'tts' | 'alignment' | 'diarization' | 'audio_decision' | 'both'
 
 export type RuntimeResidency = 'pinned' | 'ondemand' | 'exclusive'
 
@@ -66,7 +68,30 @@ export interface AlignmentCapabilities {
 	languages: string[]
 }
 
-export type ModelCapabilities = SttCapabilities | TtsCapabilities | AlignmentCapabilities
+export interface AudioDecisionCapabilities {
+	task: 'audio_decision'
+	tasks: Array<'choice' | 'noul' | 'score'>
+	maxDurationSec: number
+	supportsBatchQueries: boolean
+	languages: string[]
+}
+
+export interface DiarizationCapabilities {
+	task: 'diarization'
+	batch: boolean
+	streaming: boolean
+	maxSpeakers: number
+	supportsOverlap: boolean
+	supportsEmbeddings: boolean
+	frameStepMs: number
+}
+
+export type ModelCapabilities =
+	| SttCapabilities
+	| TtsCapabilities
+	| AlignmentCapabilities
+	| AudioDecisionCapabilities
+	| DiarizationCapabilities
 
 export interface PublicWeightAsset {
 	id: string
@@ -101,6 +126,7 @@ export interface PublicRuntime {
 	status: RuntimeStatus
 	pid: number | null
 	vramMb: number
+	activeStreams?: number
 	lastUsedAt: string | null
 	loadedModels: string[]
 	lastError: string | null
@@ -169,7 +195,7 @@ export interface PublicVoiceProfile {
 export interface UsageEvent {
 	id: string
 	requestId: string
-	task: 'stt' | 'tts' | 'alignment' | 'job_tts'
+	task: 'stt' | 'tts' | 'alignment' | 'diarization' | 'audio_decision' | 'job_tts'
 	modelId: string
 	aliasUsed: string | null
 	runtimeId: string
@@ -283,6 +309,48 @@ export interface AlignmentResponse {
 	speechOffsetMs: number | null
 	words: AlignmentWordTiming[]
 	diagnostics: AlignmentDiagnostics
+}
+
+export type AudioDecisionTaskKind = 'choice' | 'noul' | 'score'
+
+export interface AudioDecisionQuery {
+	id?: string
+	task: AudioDecisionTaskKind
+	question: string
+	criteria?: string[]
+	scoreValues?: number[]
+}
+
+export interface AudioDecisionAnswer {
+	id: string
+	task: AudioDecisionTaskKind
+	choice?: string
+	probabilities?: Record<string, number>
+	noul?: number
+	score?: number
+}
+
+export interface AudioDecisionResponse {
+	task: 'audio_decision'
+	model: string
+	duration: number
+	results: AudioDecisionAnswer[]
+}
+
+export interface DiarizationSegmentEntry {
+	startMs: number
+	endMs: number
+	localSpeaker: number
+	speaker: string
+	overlap: boolean
+}
+
+export interface DiarizationResponse {
+	task: 'diarization'
+	model: string
+	duration: number
+	speakers: string[]
+	segments: DiarizationSegmentEntry[]
 }
 
 export interface OpenAiModelEntry {
