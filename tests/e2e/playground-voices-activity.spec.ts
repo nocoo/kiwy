@@ -51,8 +51,8 @@ test.describe('Kiwy Playground, Voices, and Longform Jobs', () => {
 		const errors: string[] = []
 		page.on('pageerror', (err) => errors.push(err.message))
 
-		await page.goto('/activity')
-		await expect(page.getByRole('heading', { name: 'Longform Jobs & Usage Audit' })).toBeVisible()
+		await page.goto('/jobs')
+		await expect(page.getByRole('heading', { name: 'Async Jobs' })).toBeVisible()
 
 		await page.getByRole('button', { name: 'Submit Longform Job' }).click()
 		await expect(page.getByText(/Submitted longform job job-/)).toBeVisible()
@@ -63,6 +63,10 @@ test.describe('Kiwy Playground, Voices, and Longform Jobs', () => {
 
 		await expect(page.getByRole('link', { name: 'master.wav' }).first()).toBeVisible()
 		await expect(page.getByRole('link', { name: 'verify.json' }).first()).toBeVisible()
+
+		await page.goto('/usage')
+		await expect(page.getByRole('heading', { name: 'Usage & Audit' })).toBeVisible()
+		await expect(page.getByText('Calls by Model Over Time')).toBeVisible()
 		expect(errors).toEqual([])
 	})
 })

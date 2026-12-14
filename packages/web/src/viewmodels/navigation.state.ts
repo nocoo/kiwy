@@ -1,4 +1,4 @@
-export type KiwyRoute = 'overview' | 'models' | 'playground' | 'voices' | 'activity'
+export type KiwyRoute = 'overview' | 'playground' | 'jobs' | 'usage' | 'models' | 'voices'
 
 export interface RouteMeta {
 	route: KiwyRoute
@@ -20,15 +20,6 @@ export const KIWY_ROUTES: readonly RouteMeta[] = [
 		group: 'workspace',
 	},
 	{
-		route: 'models',
-		path: '/models',
-		label: 'Models & Weights',
-		title: 'Models, Weights & Runtimes',
-		description:
-			'Manage local weights, verify integrity, control isolated runtimes, and route logical aliases.',
-		group: 'assets',
-	},
-	{
 		route: 'playground',
 		path: '/playground',
 		label: 'Playground',
@@ -38,6 +29,32 @@ export const KIWY_ROUTES: readonly RouteMeta[] = [
 		group: 'workspace',
 	},
 	{
+		route: 'jobs',
+		path: '/jobs',
+		label: 'Async Jobs',
+		title: 'Async Jobs',
+		description:
+			'Queue multi-segment longform TTS jobs, inspect checkpoints, and download verified artifacts.',
+		group: 'workspace',
+	},
+	{
+		route: 'usage',
+		path: '/usage',
+		label: 'Usage & Audit',
+		title: 'Usage & Audit',
+		description: 'Monitor per-model invocation timelines and audit every local gateway request.',
+		group: 'workspace',
+	},
+	{
+		route: 'models',
+		path: '/models',
+		label: 'Models & Weights',
+		title: 'Models, Weights & Runtimes',
+		description:
+			'Manage local weights, verify integrity, control isolated runtimes, and route logical aliases.',
+		group: 'assets',
+	},
+	{
 		route: 'voices',
 		path: '/voices',
 		label: 'Voices',
@@ -45,15 +62,6 @@ export const KIWY_ROUTES: readonly RouteMeta[] = [
 		description:
 			'Manage SHA-256 verified reference audio clips and auto-draft transcripts with local STT.',
 		group: 'assets',
-	},
-	{
-		route: 'activity',
-		path: '/activity',
-		label: 'Jobs & Usage',
-		title: 'Longform Jobs & Usage Audit',
-		description:
-			'Track async longform TTS jobs, local STT verification artifacts, and per-model call telemetry.',
-		group: 'workspace',
 	},
 ]
 

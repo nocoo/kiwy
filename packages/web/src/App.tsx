@@ -18,10 +18,11 @@ import { useCallback, useEffect, useState } from 'react'
 import { AppFrame } from './components/AppFrame.tsx'
 import { kiwyApi } from './services/api-client.ts'
 import { type KiwyRoute, parseRoute, routeToPath } from './viewmodels/navigation.state.ts'
-import { ActivityView } from './views/ActivityView.tsx'
+import { JobsView } from './views/JobsView.tsx'
 import { ModelsView } from './views/ModelsView.tsx'
 import { OverviewView } from './views/OverviewView.tsx'
 import { PlaygroundView } from './views/PlaygroundView.tsx'
+import { UsageView } from './views/UsageView.tsx'
 import { VoicesView } from './views/VoicesView.tsx'
 
 export function App() {
@@ -253,7 +254,7 @@ export function App() {
 									})
 									toast.success(`Queued job ${res.job.id}`)
 									await refreshAll()
-									navigate('activity')
+									navigate('jobs')
 								}}
 							/>
 						)}
@@ -306,12 +307,11 @@ export function App() {
 								}}
 							/>
 						)}
-						{route === 'activity' && (
-							<ActivityView
+						{route === 'jobs' && (
+							<JobsView
 								models={models}
 								voices={voices}
 								jobs={jobs}
-								events={usageEvents}
 								onSubmitJob={async (params) => {
 									const res = await kiwyApi.submitLongformJob(params)
 									toast.success(`Submitted longform job ${res.job.id}`)
@@ -329,6 +329,9 @@ export function App() {
 								}}
 								onRefresh={() => void refreshAll()}
 							/>
+						)}
+						{route === 'usage' && (
+							<UsageView events={usageEvents} onRefresh={() => void refreshAll()} />
 						)}
 					</AppFrame>
 				</TooltipProvider>

@@ -16,16 +16,17 @@ import {
 } from '@nocoo/basalt/components/sidebar'
 import { ThemeToggle } from '@nocoo/basalt/components/theme-toggle'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@nocoo/basalt/components/tooltip'
-import { Activity, Cpu, FlaskConical, HardDrive, Mic } from '@nocoo/basalt/icons'
+import { Activity, Cpu, FlaskConical, HardDrive, ListChecks, Mic } from '@nocoo/basalt/icons'
 import type { ReactNode } from 'react'
 import { KIWY_ROUTES, type KiwyRoute, getRouteMeta } from '../viewmodels/navigation.state.ts'
 
 const ROUTE_ICONS: Record<KiwyRoute, typeof HardDrive> = {
 	overview: HardDrive,
-	models: Cpu,
 	playground: FlaskConical,
+	jobs: ListChecks,
+	usage: Activity,
+	models: Cpu,
 	voices: Mic,
-	activity: Activity,
 }
 
 export function AppFrame({

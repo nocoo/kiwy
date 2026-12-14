@@ -121,11 +121,15 @@ const sampleTts: PublicModel = {
 
 describe('Web MVVM zero-DOM ViewModels', () => {
 	test('resolves routes and metadata cleanly', () => {
-		expect(KIWY_ROUTES.length).toBe(5)
+		expect(KIWY_ROUTES.length).toBe(6)
 		expect(parseRoute('/')).toBe('overview')
 		expect(parseRoute('/models/')).toBe('models')
+		expect(parseRoute('/jobs')).toBe('jobs')
+		expect(parseRoute('/usage')).toBe('usage')
 		expect(parseRoute('/unknown')).toBe('overview')
 		expect(routeToPath('voices')).toBe('/voices')
+		expect(routeToPath('jobs')).toBe('/jobs')
+		expect(routeToPath('usage')).toBe('/usage')
 		expect(getRouteMeta('playground').title).toContain('Playground')
 	})
 
