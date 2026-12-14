@@ -28,9 +28,9 @@ function renderBadgeIcon(tone: ToastTone, CustomIcon?: IconComponent) {
 	const Icon = CustomIcon ?? DEFAULT_ICONS[tone]
 	return (
 		<span
-			className={`inline-flex size-6 shrink-0 items-center justify-center rounded-full ${TONE_STYLES[tone]}`}
+			className={`inline-flex size-5 shrink-0 items-center justify-center rounded-full ${TONE_STYLES[tone]}`}
 		>
-			<Icon className="size-3.5" aria-hidden />
+			<Icon className="size-3" aria-hidden />
 		</span>
 	)
 }
