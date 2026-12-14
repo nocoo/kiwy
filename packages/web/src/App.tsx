@@ -10,12 +10,30 @@ import {
 	type UsageSummaryResponse,
 	formatBytes,
 } from '@kiwy/shared'
-import { Toaster, toast } from '@nocoo/basalt/components/toast'
+import { Toaster } from '@nocoo/basalt/components/toast'
 import { TooltipProvider } from '@nocoo/basalt/components/tooltip'
+import {
+	ArrowUpCircle,
+	CheckCircle2,
+	Copy,
+	Link2,
+	ListChecks,
+	Mic,
+	Play,
+	RefreshCw,
+	ShieldAlert,
+	ShieldCheck,
+	Sparkles,
+	Square,
+	Trash2,
+	Volume2,
+	Zap,
+} from '@nocoo/basalt/icons'
 import { AccentProvider } from '@nocoo/basalt/providers/accent'
 import { ThemeProvider } from '@nocoo/basalt/providers/theme'
 import { useCallback, useEffect, useState } from 'react'
 import { AppFrame } from './components/AppFrame.tsx'
+import { notify } from './components/notify.tsx'
 import { kiwyApi } from './services/api-client.ts'
 import { type KiwyRoute, parseRoute, routeToPath } from './viewmodels/navigation.state.ts'
 import { JobsView } from './views/JobsView.tsx'
@@ -65,7 +83,9 @@ export function App() {
 			setUsageSummary(sumRes)
 			setUsageEvents(evRes.events)
 		} catch (error) {
-			toast.danger(error instanceof Error ? error.message : 'Failed to load Kiwy state')
+			notify.danger('Failed to load Kiwy state', {
+				description: error instanceof Error ? error.message : undefined,
+			})
 		} finally {
 			setLoading(false)
 		}
@@ -93,12 +113,15 @@ export function App() {
 		setGcRunning(true)
 		try {
 			const res = await kiwyApi.runGc()
-			toast.success(
-				`GC reclaimed ${formatBytes(res.reclaimedBytes)} (${res.orphanBlobsRemoved} blobs, ${res.stagingDirsRemoved} staging)`,
-			)
+			notify.success(`GC reclaimed ${formatBytes(res.reclaimedBytes)}`, {
+				description: `${res.orphanBlobsRemoved} blobs, ${res.stagingDirsRemoved} staging`,
+				icon: Trash2,
+			})
 			await refreshAll()
 		} catch (error) {
-			toast.danger(error instanceof Error ? error.message : 'GC failed')
+			notify.danger('GC failed', {
+				description: error instanceof Error ? error.message : undefined,
+			})
 		} finally {
 			setGcRunning(false)
 		}
@@ -109,12 +132,22 @@ export function App() {
 		action: 'start' | 'stop' | 'restart' | 'unload' | 'smoke',
 	) => {
 		setBusyId(`${runtimeId}:${action}`)
+		const actionIcon =
+			action === 'smoke'
+				? Zap
+				: action === 'start'
+					? Play
+					: action === 'restart'
+						? RefreshCw
+						: Square
 		try {
 			await kiwyApi.runtimeAction(runtimeId, action)
-			toast.success(`Runtime ${runtimeId}: ${action} succeeded`)
+			notify.success(`Runtime ${runtimeId}: ${action} succeeded`, { icon: actionIcon })
 			await refreshAll()
 		} catch (error) {
-			toast.danger(error instanceof Error ? error.message : 'Runtime action failed')
+			notify.danger(`Runtime ${runtimeId}: ${action} failed`, {
+				description: error instanceof Error ? error.message : undefined,
+			})
 		} finally {
 			setBusyId(null)
 		}
@@ -125,13 +158,19 @@ export function App() {
 		try {
 			const res = await kiwyApi.verifyWeight(assetId)
 			if (res.ok) {
-				toast.success(`Weight ${assetId} verified intact`)
+				notify.success(`Weight ${assetId} verified intact`, { icon: ShieldCheck })
 			} else {
-				toast.danger(`Weight ${assetId} corrupted: ${res.reason}`)
+				notify.danger(`Weight ${assetId} corrupted`, {
+					description: res.reason ?? undefined,
+					icon: ShieldAlert,
+				})
 			}
 			await refreshAll()
 		} catch (error) {
-			toast.danger(error instanceof Error ? error.message : 'Verify failed')
+			notify.danger('Verify failed', {
+				description: error instanceof Error ? error.message : undefined,
+				icon: ShieldAlert,
+			})
 		} finally {
 			setBusyId(null)
 		}
@@ -141,14 +180,22 @@ export function App() {
 		setBusyId(`check:${assetId}`)
 		try {
 			const res = await kiwyApi.checkWeightUpdate(assetId)
-			toast.info(
-				res.updateAvailable
-					? `Update available for ${assetId}: ${res.latestRemoteRevision}`
-					: `${assetId} is up to date (${res.activeRevision})`,
-			)
+			if (res.updateAvailable) {
+				notify.warning(`Update available for ${assetId}`, {
+					description: `${res.activeRevision} → ${res.latestRemoteRevision}`,
+					icon: ArrowUpCircle,
+				})
+			} else {
+				notify.success(`${assetId} is up to date`, {
+					description: `Active revision: ${res.activeRevision}`,
+					icon: CheckCircle2,
+				})
+			}
 			await refreshAll()
 		} catch (error) {
-			toast.danger(error instanceof Error ? error.message : 'Update check failed')
+			notify.danger('Update check failed', {
+				description: error instanceof Error ? error.message : undefined,
+			})
 		} finally {
 			setBusyId(null)
 		}
@@ -158,10 +205,15 @@ export function App() {
 		setBusyId(`upgrade:${assetId}`)
 		try {
 			const res = await kiwyApi.upgradeWeight(assetId, { newRevision, sourceDir })
-			toast.success(`Upgraded ${res.weight.id} to ${res.weight.activeRevision}`)
+			notify.success(`Upgraded ${res.weight.id}`, {
+				description: `Active revision: ${res.weight.activeRevision}`,
+				icon: ArrowUpCircle,
+			})
 			await refreshAll()
 		} catch (error) {
-			toast.danger(error instanceof Error ? error.message : 'Upgrade failed')
+			notify.danger('Upgrade failed', {
+				description: error instanceof Error ? error.message : undefined,
+			})
 			throw error
 		} finally {
 			setBusyId(null)
@@ -172,10 +224,15 @@ export function App() {
 		setBusyId(`delete:${assetId}`)
 		try {
 			const res = await kiwyApi.deleteWeight(assetId)
-			toast.success(`Deleted ${res.assetId}, reclaimed ${formatBytes(res.reclaimedBytes)}`)
+			notify.success(`Deleted ${res.assetId}`, {
+				description: `Reclaimed ${formatBytes(res.reclaimedBytes)}`,
+				icon: Trash2,
+			})
 			await refreshAll()
 		} catch (error) {
-			toast.danger(error instanceof Error ? error.message : 'Delete failed')
+			notify.danger('Delete failed', {
+				description: error instanceof Error ? error.message : undefined,
+			})
 		} finally {
 			setBusyId(null)
 		}
@@ -185,7 +242,7 @@ export function App() {
 		<ThemeProvider>
 			<AccentProvider>
 				<TooltipProvider>
-					<Toaster />
+					<Toaster position="bottom-right" />
 					<AppFrame
 						activeRoute={route}
 						version={live?.version ?? '0.1.0'}
@@ -218,12 +275,14 @@ export function App() {
 								onVerifyWeight={handleVerifyWeight}
 								onCheckUpdate={handleCheckUpdate}
 								onUpgradeWeight={handleUpgradeWeight}
-								onCopyPromptSuccess={() => toast.success('Agent upgrade prompt copied')}
+								onCopyPromptSuccess={() =>
+									notify.success('Agent upgrade prompt copied', { icon: Copy })
+								}
 								onRequestDeletePreview={(id) => kiwyApi.getDeletePreview(id)}
 								onConfirmDeleteWeight={handleDeleteWeight}
 								onSaveAlias={async (alias, target, desc) => {
 									await kiwyApi.upsertAlias(alias, target, desc)
-									toast.success(`Alias ${alias} -> ${target}`)
+									notify.success(`Alias ${alias} → ${target}`, { icon: Link2 })
 									await refreshAll()
 								}}
 							/>
@@ -234,13 +293,13 @@ export function App() {
 								voices={voices}
 								onRunStt={async (params) => {
 									const res = await kiwyApi.runSttPlayground(params)
-									toast.success(`Transcribed in ${res.decodeMs.toFixed(1)} ms`)
+									notify.success(`Transcribed in ${res.decodeMs.toFixed(1)} ms`, { icon: Mic })
 									void refreshAll()
 									return res
 								}}
 								onRunTts={async (params) => {
 									const res = await kiwyApi.runTtsPlayground(params)
-									toast.success(`Synthesized ${res.sampleRate} Hz WAV`)
+									notify.success(`Synthesized ${res.sampleRate} Hz WAV`, { icon: Volume2 })
 									void refreshAll()
 									return res
 								}}
@@ -252,7 +311,7 @@ export function App() {
 										preset: 'podcast-target-v2',
 										input,
 									})
-									toast.success(`Queued job ${res.job.id}`)
+									notify.success(`Queued job ${res.job.id}`, { icon: ListChecks })
 									await refreshAll()
 									navigate('jobs')
 								}}
@@ -266,7 +325,7 @@ export function App() {
 									setBusyId('voice:upload')
 									try {
 										await kiwyApi.uploadVoice(params)
-										toast.success(`Registered voice ${params.id}`)
+										notify.success(`Registered voice ${params.id}`, { icon: Mic })
 										await refreshAll()
 									} finally {
 										setBusyId(null)
@@ -276,7 +335,9 @@ export function App() {
 									setBusyId(`transcribe:${voiceId}`)
 									try {
 										await kiwyApi.transcribeVoice(voiceId)
-										toast.success(`Drafted transcript for ${voiceId} via local STT`)
+										notify.success(`Drafted transcript for ${voiceId} via local STT`, {
+											icon: Sparkles,
+										})
 										await refreshAll()
 									} finally {
 										setBusyId(null)
@@ -289,7 +350,7 @@ export function App() {
 											referenceText,
 											transcriptVerified: verified,
 										})
-										toast.success(`Updated transcript for ${voiceId}`)
+										notify.success(`Updated transcript for ${voiceId}`, { icon: CheckCircle2 })
 										await refreshAll()
 									} finally {
 										setBusyId(null)
@@ -299,7 +360,7 @@ export function App() {
 									setBusyId(`delete:${voiceId}`)
 									try {
 										await kiwyApi.deleteVoice(voiceId)
-										toast.success(`Deleted voice ${voiceId}`)
+										notify.success(`Deleted voice ${voiceId}`, { icon: Trash2 })
 										await refreshAll()
 									} finally {
 										setBusyId(null)
@@ -314,17 +375,17 @@ export function App() {
 								jobs={jobs}
 								onSubmitJob={async (params) => {
 									const res = await kiwyApi.submitLongformJob(params)
-									toast.success(`Submitted longform job ${res.job.id}`)
+									notify.success(`Submitted longform job ${res.job.id}`, { icon: ListChecks })
 									await refreshAll()
 								}}
 								onCancelJob={async (jobId) => {
 									await kiwyApi.cancelJob(jobId)
-									toast.info(`Cancelled ${jobId}`)
+									notify.warning(`Cancelled ${jobId}`, { icon: Square })
 									await refreshAll()
 								}}
 								onResumeJob={async (jobId) => {
 									await kiwyApi.resumeJob(jobId)
-									toast.info(`Resumed ${jobId}`)
+									notify.info(`Resumed ${jobId}`, { icon: Play })
 									await refreshAll()
 								}}
 								onRefresh={() => void refreshAll()}
