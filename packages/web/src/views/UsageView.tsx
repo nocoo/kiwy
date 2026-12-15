@@ -7,8 +7,8 @@ import {
 	ChartFrame,
 	GRID_PROPS,
 	RESPONSIVE_CONTAINER_PROPS,
-	chart,
 	chartTooltipProps,
+	getChartColor,
 } from '@nocoo/basalt/components/chart'
 import { Empty } from '@nocoo/basalt/components/empty'
 import { Input } from '@nocoo/basalt/components/input'
@@ -53,17 +53,6 @@ import {
 	formatWarningLabel,
 	requestOutcomeTone,
 } from '../viewmodels/badge-format.state.ts'
-
-const MODEL_LINE_COLORS = [
-	chart.primary,
-	chart.rose,
-	chart.green,
-	chart.amber,
-	chart.purple,
-	chart.teal,
-	chart.orange,
-	chart.indigo,
-] as const
 
 export function UsageView({
 	events,
@@ -124,7 +113,7 @@ export function UsageView({
 											type="monotone"
 											dataKey={modelId}
 											name={modelId}
-											stroke={MODEL_LINE_COLORS[index % MODEL_LINE_COLORS.length]}
+											stroke={getChartColor(index)}
 											strokeWidth={2}
 											dot={{ r: 3 }}
 											activeDot={{ r: 5 }}

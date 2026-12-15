@@ -7,8 +7,8 @@ import {
 	ChartFrame,
 	GRID_PROPS,
 	RESPONSIVE_CONTAINER_PROPS,
-	chart,
 	chartTooltipProps,
+	getChartColor,
 } from '@nocoo/basalt/components/chart'
 import { Empty } from '@nocoo/basalt/components/empty'
 import { LayerCard } from '@nocoo/basalt/components/layer-card'
@@ -56,23 +56,6 @@ import { RuntimeStatusBadge, TaskTag } from '../components/StatusBadges.tsx'
 import { WorkspacePageHeader } from '../components/WorkspacePageHeader.tsx'
 import { formatDriverLabel, formatResidencyLabel } from '../viewmodels/badge-format.state.ts'
 import { buildResourcesViewModel, formatTimeHms } from '../viewmodels/resources.state.ts'
-
-const SERIES_PALETTE = [
-	chart.teal,
-	chart.purple,
-	chart.amber,
-	chart.rose,
-	chart.green,
-	chart.orange,
-	chart.indigo,
-] as const
-
-const MEMORY_SLICE_COLORS: Record<string, string> = {
-	workers: chart.primary,
-	control_plane: chart.teal,
-	other_host: chart.amber,
-	available: chart.gray,
-}
 
 export function ResourcesView({
 	telemetry,
@@ -222,14 +205,14 @@ export function ResourcesView({
 										dataKey="controlPlaneMb"
 										name="kiwy-control-plane (RSS)"
 										stackId="mem"
-										stroke={chart.primary}
-										fill={chart.primary}
+										stroke={getChartColor(0)}
+										fill={getChartColor(0)}
 										fillOpacity={0.2}
 										strokeWidth={2}
 										{...ANIMATION_PROPS}
 									/>
 									{vm.activeRuntimeSeriesIds.map((rtId, idx) => {
-										const color = SERIES_PALETTE[idx % SERIES_PALETTE.length]
+										const color = getChartColor(idx + 3)
 										return (
 											<Area
 												key={rtId}
@@ -250,7 +233,7 @@ export function ResourcesView({
 										yAxisId="cpu"
 										dataKey="workersCpu"
 										name="Model Workers CPU%"
-										fill={chart.rose}
+										fill={getChartColor(1)}
 										fillOpacity={0.55}
 										radius={[3, 3, 0, 0]}
 										maxBarSize={14}
@@ -261,7 +244,7 @@ export function ResourcesView({
 										type="monotone"
 										dataKey="controlPlaneCpu"
 										name="Control Plane CPU%"
-										stroke={chart.amber}
+										stroke={getChartColor(2)}
 										strokeWidth={2}
 										dot={false}
 										activeDot={{ r: 4 }}
@@ -296,8 +279,8 @@ export function ResourcesView({
 											paddingAngle={2}
 											{...ANIMATION_PROPS}
 										>
-											{vm.memorySlices.map((slice) => (
-												<Cell key={slice.key} fill={MEMORY_SLICE_COLORS[slice.key] ?? chart.gray} />
+											{vm.memorySlices.map((slice, index) => (
+												<Cell key={slice.key} fill={getChartColor(index)} />
 											))}
 										</Pie>
 										<Tooltip
@@ -312,12 +295,12 @@ export function ResourcesView({
 							</ChartFrame>
 						)}
 						<dl className="space-y-2 border-t border-basalt-border/60 pt-3 text-basalt-xs">
-							{vm.memorySlices.map((slice) => (
+							{vm.memorySlices.map((slice, index) => (
 								<div key={slice.key} className="flex items-center justify-between gap-2">
 									<dt className="flex items-center gap-2 text-basalt-muted-foreground">
 										<span
 											className="size-2.5 shrink-0 rounded-full"
-											style={{ backgroundColor: MEMORY_SLICE_COLORS[slice.key] ?? chart.gray }}
+											style={{ backgroundColor: getChartColor(index) }}
 										/>
 										<span>{slice.label}</span>
 									</dt>
