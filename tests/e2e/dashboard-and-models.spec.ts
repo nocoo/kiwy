@@ -37,6 +37,7 @@ test.describe('Kiwy Overview & Models Dashboard', () => {
 		await expect(page.getByText('Fish Audio Drama 3')).toBeVisible()
 		await expect(page.getByText('Fish Audio S2 Pro (8-bit MLX)')).toBeVisible()
 		await expect(page.getByText('Fish Realtime1-Mini Thinker (4-bit MLX)')).toBeVisible()
+		await expect(page.getByText('Fish Realtime1-Mini ATD (8-bit MLX)')).toBeVisible()
 		await expect(page.getByText('Qwen3-ForcedAligner 0.6B (bf16 MLX)')).toBeVisible()
 		await expect(page.getByText('44.1 kHz Native').first()).toBeVisible()
 		await expect(page.getByText('80 ms Grid')).toBeVisible()
@@ -51,6 +52,8 @@ test.describe('Kiwy Overview & Models Dashboard', () => {
 		await expect(page.getByText('Qwen-Audio-3.1-Jev (4-bit MLX)')).toBeVisible()
 		await page.getByRole('radio', { name: 'Chat' }).click()
 		await expect(page.getByText('Fish Realtime1-Mini Thinker (4-bit MLX)')).toBeVisible()
+		await page.getByRole('radio', { name: 'ATD' }).click()
+		await expect(page.getByText('Fish Realtime1-Mini ATD (8-bit MLX)')).toBeVisible()
 		await page.getByRole('radio', { name: 'All' }).click()
 
 		await page.getByRole('button', { name: 'Smoke' }).first().click()

@@ -5,6 +5,7 @@ export type ModelTask =
 	| 'diarization'
 	| 'audio_decision'
 	| 'audio_chat'
+	| 'turn_detection'
 
 export type DriverKind =
 	| 'mlx-whisper'
@@ -13,6 +14,7 @@ export type DriverKind =
 	| 'mlx-audio-jev'
 	| 'mlx-audio-diarizer'
 	| 'mlx-fish-thinker'
+	| 'mlx-fish-atd'
 	| 'fish-drama'
 	| 'mlx-audio-tts'
 	| 'mock'
@@ -24,6 +26,7 @@ export type RuntimeKind =
 	| 'diarization'
 	| 'audio_decision'
 	| 'audio_chat'
+	| 'turn_detection'
 	| 'both'
 
 export type RuntimeResidency = 'pinned' | 'ondemand' | 'exclusive'
@@ -110,6 +113,16 @@ export interface AudioChatCapabilities {
 	languages: string[]
 }
 
+export interface TurnDetectionCapabilities {
+	task: 'turn_detection'
+	batch: boolean
+	streaming: boolean
+	chunkMs: number
+	maxContextChunks: number
+	prerollChunks: number
+	languages: string[]
+}
+
 export type ModelCapabilities =
 	| SttCapabilities
 	| TtsCapabilities
@@ -117,6 +130,7 @@ export type ModelCapabilities =
 	| AudioDecisionCapabilities
 	| DiarizationCapabilities
 	| AudioChatCapabilities
+	| TurnDetectionCapabilities
 
 export interface PublicWeightAsset {
 	id: string
@@ -220,7 +234,15 @@ export interface PublicVoiceProfile {
 export interface UsageEvent {
 	id: string
 	requestId: string
-	task: 'stt' | 'tts' | 'alignment' | 'diarization' | 'audio_decision' | 'audio_chat' | 'job_tts'
+	task:
+		| 'stt'
+		| 'tts'
+		| 'alignment'
+		| 'diarization'
+		| 'audio_decision'
+		| 'audio_chat'
+		| 'turn_detection'
+		| 'job_tts'
 	modelId: string
 	aliasUsed: string | null
 	runtimeId: string
@@ -428,6 +450,40 @@ export interface ChatCompletionResponse {
 		ttftMs: number
 		decodeMs: number
 	}
+}
+
+export interface TurnDetectionEvent {
+	type: 'turn_start' | 'eager' | 'resumed' | 'turn_end' | 'context_reset'
+	chunk?: number
+	endMs?: number
+	start_ms?: number
+	how?: string
+	trigger?: string
+	reason?: string
+	ctx_ticks?: number
+}
+
+export interface TurnDetectionChunk {
+	chunk: number
+	endMs: number
+	raw: string
+	token: string
+	rule: string | null
+	pEot: number
+	pSpeak: number
+	stepMs: number
+	events: TurnDetectionEvent[]
+}
+
+export interface TurnDetectionResponse {
+	task: 'turn_detection'
+	model: string
+	duration: number
+	chunkMs: number
+	prerollChunks: number
+	medianStepMs: number
+	chunks: TurnDetectionChunk[]
+	events: TurnDetectionEvent[]
 }
 
 export interface OpenAiModelEntry {

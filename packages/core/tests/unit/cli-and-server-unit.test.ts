@@ -806,6 +806,104 @@ describe('CLI runner and KiwyApp HTTP handlers (unit)', () => {
 				).status,
 			).toBe(200)
 
+			// Turn Detection (/v1/audio/turn-detection & /v1/audio/turn-detection/realtime)
+			const atdForm = new FormData()
+			atdForm.append('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'call.wav')
+			atdForm.append('preroll_chunks', '4')
+			atdForm.append('playing', 'false')
+			const atdRes = await app.handleRequest(
+				new Request('http://127.0.0.1/v1/audio/turn-detection', {
+					method: 'POST',
+					headers: { 'X-Kiwy-Caller': 'roso-unit' },
+					body: atdForm,
+				}),
+			)
+			expect(atdRes.status).toBe(200)
+			const atdBody = (await atdRes.json()) as {
+				task: string
+				chunks: unknown[]
+				events: unknown[]
+			}
+			expect(atdBody.task).toBe('turn_detection')
+			expect(atdBody.chunks.length).toBeGreaterThan(0)
+
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/audio/turn-detection', {
+							method: 'POST',
+							body: new FormData(),
+						}),
+					)
+				).status,
+			).toBe(400)
+
+			const badAtdForm = new FormData()
+			badAtdForm.append('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'a.wav')
+			badAtdForm.append('model', 'missing-atd')
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/audio/turn-detection', {
+							method: 'POST',
+							body: badAtdForm,
+						}),
+					)
+				).status,
+			).toBe(404)
+
+			const wrongAtdTaskForm = new FormData()
+			wrongAtdTaskForm.append(
+				'file',
+				new Blob([new Uint8Array(wav)], { type: 'audio/wav' }),
+				'a.wav',
+			)
+			wrongAtdTaskForm.append('model', 'stt/default')
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/audio/turn-detection', {
+							method: 'POST',
+							body: wrongAtdTaskForm,
+						}),
+					)
+				).status,
+			).toBe(400)
+
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/audio/turn-detection/realtime?model=missing-atd'),
+					)
+				).status,
+			).toBe(404)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/audio/turn-detection/realtime?model=stt/default'),
+					)
+				).status,
+			).toBe(400)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/audio/turn-detection/realtime?sr=8000'),
+					)
+				).status,
+			).toBe(400)
+			expect(
+				(await app.handleRequest(new Request('http://127.0.0.1/v1/audio/turn-detection/realtime')))
+					.status,
+			).toBe(426)
+
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/api/runtimes/mock-atd-rt/smoke', { method: 'POST' }),
+					)
+				).status,
+			).toBe(200)
+
 			// Voices upload + Range audio + auto-transcribe + patch + delete
 			const vForm = new FormData()
 			vForm.append('id', 'test-voice')

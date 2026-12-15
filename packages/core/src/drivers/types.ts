@@ -9,6 +9,8 @@ import type {
 	DriverKind,
 	OpenAiWordTiming,
 	SttCapabilities,
+	TurnDetectionChunk,
+	TurnDetectionEvent,
 } from '@kiwy/shared'
 import type { ModelRow, RuntimeRow } from '../db/database.ts'
 import type { KiwyHomePaths } from '../home.ts'
@@ -146,6 +148,26 @@ export interface NormalizedAudioChatResult {
 	warnings: string[]
 }
 
+export interface NormalizedTurnDetectionRequest {
+	audioBytes: Uint8Array
+	filename: string
+	mimeType: string
+	prerollChunks?: number
+	playing?: boolean
+}
+
+export interface NormalizedTurnDetectionResult {
+	model: string
+	durationSec: number
+	chunkMs: number
+	prerollChunks: number
+	medianStepMs: number
+	chunks: TurnDetectionChunk[]
+	events: TurnDetectionEvent[]
+	decodeMs: number
+	warnings: string[]
+}
+
 export class WorkerHttpError extends Error {
 	readonly httpStatus: number
 	readonly code: string
@@ -180,6 +202,10 @@ export interface RuntimeDriver {
 	): Promise<NormalizedDiarizationResult>
 	chat?(req: NormalizedAudioChatRequest, ctx: DriverCallContext): Promise<NormalizedAudioChatResult>
 	chatStream?(req: NormalizedAudioChatRequest, ctx: DriverCallContext): Promise<Response>
+	detectTurns?(
+		req: NormalizedTurnDetectionRequest,
+		ctx: DriverCallContext,
+	): Promise<NormalizedTurnDetectionResult>
 	unload?(ctx: DriverCallContext): Promise<void>
 }
 

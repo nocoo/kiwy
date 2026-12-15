@@ -675,6 +675,123 @@ class StandardizedWorkersTest(unittest.TestCase):
         state.unload()
         self.assertEqual(state.health_payload()["loadedModels"], [])
 
+    def test_mlx_fish_atd_worker_contract(self) -> None:
+        pyproject = (WORKERS_ROOT / "mlx-fish-atd" / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn("mlx-lm>=0.32.0", pyproject)
+
+        mod = load_worker_module("mlx-fish-atd")
+        args = mod.build_arg_parser().parse_args(
+            [
+                "--port",
+                "18189",
+                "--weight-dir",
+                "/tmp/atd",
+                "--model-id",
+                "realtime1-mini-atd-8bit",
+            ]
+        )
+        self.assertEqual(args.host, "127.0.0.1")
+        self.assertEqual(args.port, 18189)
+        self.assertEqual(mod.decode_pcm16_bytes(b"\x00\x40\x00\xc0"), [0.5, -0.5])
+
+        # Exercise decode_chain state machine & TurnEvents directly (stdlib only)
+        from decode_chain import (
+            BG_SILENT,
+            BG_SPEAK,
+            EV_EAGER,
+            EV_RESUMED,
+            EV_TAKEN,
+            EV_TURN_END,
+            TURN_TOKEN_ORDER,
+            TurnEvents,
+            TurnStateMachine,
+            TwoChunkAggregator,
+        )
+
+        agg = TwoChunkAggregator(TURN_TOKEN_ORDER)
+        sm = TurnStateMachine()
+        ev = TurnEvents()
+
+        probs_taken = [0.0] * 8
+        probs_taken[TURN_TOKEN_ORDER.index(EV_TAKEN)] = 0.9
+        tok, _ = agg.step(EV_TAKEN, probs_taken)
+        dec, rule = sm.step(tok)
+        evs = ev.step(0, "taken", rule, False)
+        self.assertEqual(dec, EV_TAKEN)
+        self.assertEqual(evs[0]["type"], "turn_start")
+
+        probs_eager = [0.0] * 8
+        probs_eager[TURN_TOKEN_ORDER.index(EV_EAGER)] = 0.85
+        tok, _ = agg.step(EV_EAGER, probs_eager)
+        dec, rule = sm.step(tok)
+        self.assertEqual(dec, EV_EAGER)
+        self.assertEqual(ev.step(1, "eager", rule, False)[0]["type"], "eager")
+
+        probs_res = [0.0] * 8
+        probs_res[TURN_TOKEN_ORDER.index(EV_RESUMED)] = 0.9
+        tok, _ = agg.step(EV_RESUMED, probs_res)
+        dec, rule = sm.step(tok)
+        self.assertEqual(dec, EV_RESUMED)
+        self.assertEqual(ev.step(2, "resumed", rule, False)[0]["type"], "resumed")
+
+        probs_end = [0.0] * 8
+        probs_end[TURN_TOKEN_ORDER.index(EV_TURN_END)] = 0.95
+        tok, _ = agg.step(EV_TURN_END, probs_end)
+        dec, rule = sm.step(tok)
+        self.assertEqual(dec, EV_TURN_END)
+        self.assertEqual(ev.step(3, "turn_end", rule, False)[0]["type"], "turn_end")
+        self.assertEqual(ev.context_reset("quiet", 910)["type"], "context_reset")
+
+        # Batch WAV analysis contract with mock session
+        wav_buf = io.BytesIO()
+        with wave.open(wav_buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(16000)
+            wf.writeframes(b"\x00\x00" * 16000)
+
+        class FakeAtdSession:
+            def feed_pcm(self, pcm, playing=False):
+                return [
+                    SimpleNamespace(
+                        chunk=0,
+                        end_ms=320,
+                        raw_short="taken",
+                        decoded_short="taken",
+                        state_machine_rule=None,
+                        p_eot=0.01,
+                        p_speak=0.98,
+                        step_ms=18.5,
+                        events=[{"type": "turn_start", "start_ms": 0, "how": "taken"}],
+                    ),
+                    SimpleNamespace(
+                        chunk=1,
+                        end_ms=640,
+                        raw_short="turn_end",
+                        decoded_short="turn_end",
+                        state_machine_rule=None,
+                        p_eot=0.95,
+                        p_speak=0.02,
+                        step_ms=19.0,
+                        events=[{"type": "turn_end", "trigger": "model"}],
+                    ),
+                ]
+
+        state = mod.MlxFishAtdState(weight_dir="/tmp/atd", model_id="realtime1-mini-atd-8bit")
+        payload, decode_ms = mod.analyze_turn_detection_bytes(
+            state,
+            wav_buf.getvalue(),
+            loader_fn=lambda _d: object(),
+            session_factory=lambda _m, preroll_chunks=4: FakeAtdSession(),
+        )
+        self.assertGreaterEqual(decode_ms, 0.0)
+        self.assertEqual(payload["task"], "turn_detection")
+        self.assertEqual(len(payload["chunks"]), 2)
+        self.assertEqual(len(payload["events"]), 2)
+        self.assertEqual(state.health_payload()["loadedModels"], ["realtime1-mini-atd-8bit"])
+        state.unload()
+        self.assertEqual(state.health_payload()["loadedModels"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

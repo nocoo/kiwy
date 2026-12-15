@@ -1,0 +1,15 @@
+[project]
+name = "kiwy-worker-mlx-fish-atd"
+version = "0.1.0"
+description = "Standardized Kiwy native MLX Fish Audio Realtime1-Mini-ATD streaming turn-detection worker"
+requires-python = ">=3.11"
+dependencies = [
+    "mlx>=0.32.0",
+    "mlx-lm>=0.32.0",
+    "numpy>=2.0",
+    "soundfile>=0.13",
+    "fastapi>=0.115.0",
+    "uvicorn>=0.32.0",
+    "websockets>=14.0",
+    "python-multipart>=0.0.12",
+]

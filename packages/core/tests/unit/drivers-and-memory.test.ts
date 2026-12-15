@@ -9,6 +9,7 @@ import {
 	MlxAudioJevDriver,
 	MlxAudioSttDriver,
 	MlxAudioTtsDriver,
+	MlxFishAtdDriver,
 	MlxFishThinkerDriver,
 	MlxWhisperDriver,
 } from '../../src/drivers/http-drivers.ts'
@@ -815,6 +816,110 @@ describe('Drivers, capability helpers, and host memory parsers', () => {
 		expect(findCatalogSpecByAssetId('mlx-fish-audio-s2-pro-8bit')?.modelId).toBe('fish-s2-pro')
 		expect(findCatalogSpecByAssetId('mlx-realtime1-mini-thinker-4bit')?.modelId).toBe(
 			'realtime1-mini-thinker-4bit',
+		)
+
+		// ATD turn_detection driver
+		const sampleAtdRuntime: RuntimeRow = {
+			...sampleRuntime,
+			id: 'mlx-fish-atd',
+			driver: 'mlx-fish-atd',
+			kind: 'turn_detection',
+			venvRelPath: 'mlx-fish-atd',
+			port: 18189,
+		}
+		const sampleAtdModel: ModelRow = {
+			...sampleSttModel,
+			id: 'realtime1-mini-atd-8bit',
+			task: 'turn_detection',
+			family: 'Fish Realtime ATD',
+			vendor: 'fish',
+			runtimeId: 'mlx-fish-atd',
+			upstreamModelRef: 'realtime1-mini-atd-8bit',
+			capabilities: {
+				task: 'turn_detection',
+				batch: true,
+				streaming: true,
+				chunkMs: 320,
+				maxContextChunks: 2000,
+				prerollChunks: 4,
+				languages: ['en', 'zh'],
+			},
+		}
+		const atdDriver = new MlxFishAtdDriver(async (url) => {
+			if (String(url).endsWith('/internal/unload')) return new Response(null, { status: 204 })
+			return new Response(
+				JSON.stringify({
+					task: 'turn_detection',
+					model: 'realtime1-mini-atd-8bit',
+					duration: 1.28,
+					chunkMs: 320,
+					prerollChunks: 4,
+					medianStepMs: 35.4,
+					chunks: [
+						{
+							chunk: 0,
+							endMs: 320,
+							raw: 'taken',
+							token: 'taken',
+							rule: null,
+							pEot: 0.01,
+							pSpeak: 0.99,
+							stepMs: 35.4,
+							events: [],
+						},
+					],
+					events: [],
+				}),
+				{ status: 200, headers: { 'X-Decode-Ms': '35.4' } },
+			)
+		})
+		expect(
+			atdDriver.buildLaunchSpec({
+				paths,
+				repoRoot,
+				runtime: sampleAtdRuntime,
+				primaryModel: sampleAtdModel,
+				weightAbsDir: '/tmp/atd',
+			}).env.HF_HUB_OFFLINE,
+		).toBe('1')
+		const atdRes = await atdDriver.detectTurns(
+			{
+				audioBytes: wav,
+				filename: 'a.wav',
+				mimeType: 'audio/wav',
+				prerollChunks: 4,
+				playing: true,
+			},
+			{
+				runtime: sampleAtdRuntime,
+				model: sampleAtdModel,
+				weightAbsDir: '/tmp/atd',
+				baseUrl: 'http://127.0.0.1:18189',
+			},
+		)
+		expect(atdRes.decodeMs).toBe(35.4)
+		expect(atdRes.chunks.length).toBe(1)
+		await atdDriver.unload({
+			runtime: sampleAtdRuntime,
+			model: sampleAtdModel,
+			weightAbsDir: '/tmp/atd',
+			baseUrl: 'http://127.0.0.1:18189',
+		})
+		const atdErrDriver = new MlxFishAtdDriver(async () => new Response('atd fail', { status: 500 }))
+		await expect(
+			atdErrDriver.detectTurns(
+				{ audioBytes: wav, filename: 'a.wav', mimeType: 'audio/wav' },
+				{
+					runtime: sampleAtdRuntime,
+					model: sampleAtdModel,
+					weightAbsDir: '/tmp/atd',
+					baseUrl: 'http://127.0.0.1:18189',
+				},
+			),
+		).rejects.toThrow('Worker turn detection failed (500)')
+		expect(new DriverRegistry().resolve('mlx-fish-atd').kind).toBe('mlx-fish-atd')
+		expect(findCatalogSpecByAssetId('mlx-realtime1-mini-atd-8bit')?.modelId).toBe(
+			'realtime1-mini-atd-8bit',
 		)
 	})
 

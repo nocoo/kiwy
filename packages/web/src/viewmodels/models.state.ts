@@ -5,7 +5,15 @@ export type ModelSortKey = 'type' | 'name' | 'size' | 'calls'
 export type SortDirection = 'asc' | 'desc'
 
 export interface ModelFilterState {
-	task: 'all' | 'stt' | 'tts' | 'alignment' | 'diarization' | 'audio_decision' | 'audio_chat'
+	task:
+		| 'all'
+		| 'stt'
+		| 'tts'
+		| 'alignment'
+		| 'diarization'
+		| 'audio_decision'
+		| 'audio_chat'
+		| 'turn_detection'
 	query: string
 	coldOnly: boolean
 	sortBy: ModelSortKey
@@ -19,6 +27,7 @@ const TASK_SORT_ORDER: Record<PublicModel['task'], number> = {
 	diarization: 3,
 	audio_decision: 4,
 	audio_chat: 5,
+	turn_detection: 6,
 }
 
 export function defaultSortDirection(key: ModelSortKey): SortDirection {
@@ -136,6 +145,15 @@ export function summarizeCapabilities(model: PublicModel): CapabilityBadge[] {
 		if (caps.toolCalling) tags.push({ label: 'Tool Calling', tone: 'success' })
 		tags.push({ label: `Max ${caps.maxAudioDurationSec}s`, tone: 'neutral' })
 		return tags
+	}
+	if (caps.task === 'turn_detection') {
+		return [
+			caps.streaming
+				? { label: 'Streaming', tone: 'success' }
+				: { label: 'Batch Only', tone: 'neutral' },
+			{ label: `${caps.chunkMs} ms Tick`, tone: 'info' },
+			{ label: `Preroll ${caps.prerollChunks}`, tone: 'neutral' },
+		]
 	}
 	const tags: CapabilityBadge[] = [
 		{ label: `${(caps.nativeSampleRate / 1000).toFixed(1)} kHz Native`, tone: 'neutral' },

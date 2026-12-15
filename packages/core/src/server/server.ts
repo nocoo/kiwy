@@ -16,6 +16,8 @@ import type {
 	SttCapabilities,
 	SystemResources,
 	TtsCapabilities,
+	TurnDetectionCapabilities,
+	TurnDetectionResponse,
 } from '@kiwy/shared'
 import { isValidLogicalId } from '@kiwy/shared'
 import { createSyntheticWav, parseWavBuffer, transcodePcm16 } from '../audio/wav.ts'
@@ -29,6 +31,7 @@ import {
 	type NormalizedDiarizationResult,
 	type NormalizedSttResult,
 	type NormalizedTtsResult,
+	type NormalizedTurnDetectionResult,
 	WorkerHttpError,
 	estimateTokenCount,
 	formatSrt,
@@ -407,6 +410,30 @@ export class KiwyApp {
 			}
 		}
 
+		if (model.task === 'turn_detection') {
+			const wav = createSyntheticWav({ durationMs: 1280, sampleRate: 16000 })
+			const { result } = await this.runtimes.executeOnModel(model, async (ctx, driver) => {
+				if (!driver.detectTurns) throw new Error('Driver does not support turn detection')
+				return driver.detectTurns(
+					{
+						audioBytes: wav,
+						filename: 'smoke.wav',
+						mimeType: 'audio/wav',
+						prerollChunks: 4,
+						playing: false,
+					},
+					ctx,
+				)
+			})
+			return {
+				modelId: model.id,
+				task: model.task,
+				ok: result.chunks.length > 0,
+				decodeMs: result.decodeMs,
+				detail: `${result.chunks.length} chunks, median=${result.medianStepMs}ms`,
+			}
+		}
+
 		const voices = this.voices.listVoices()
 		const firstVoice = voices[0]
 		const voiceData = firstVoice ? this.voices.getVerifiedAudio(firstVoice.id) : null
@@ -508,6 +535,22 @@ export class KiwyApp {
 
 			if (method === 'POST' && pathname === '/v1/audio/diarization') {
 				return await this.handleAudioDiarization(req)
+			}
+
+			if (method === 'POST' && pathname === '/v1/audio/turn-detection') {
+				return await this.handleTurnDetection(req)
+			}
+
+			if (pathname === '/v1/audio/turn-detection/realtime') {
+				const validation = this.validateTurnDetectionStreamRequest(url)
+				if (!validation.ok) {
+					return validation.response
+				}
+				return this.errorResponse(
+					426,
+					'upgrade_required',
+					'WebSocket upgrade is required for /v1/audio/turn-detection/realtime.',
+				)
 			}
 
 			if (method === 'POST' && pathname === '/v1/chat/completions') {
@@ -2131,6 +2174,257 @@ export class KiwyApp {
 		return this.jsonResponse(chatResult.response, 200, headers)
 	}
 
+	private async handleTurnDetection(req: Request): Promise<Response> {
+		const requestId = `req-${randomUUID().slice(0, 12)}`
+		const startedAt = performance.now()
+		const caller = resolveCaller(req)
+		const form = await req.formData()
+		const file = form.get('file')
+		if (!(file instanceof File)) {
+			return this.errorResponse(400, 'invalid_request', 'file field is required')
+		}
+
+		const rawModel = String(form.get('model') ?? '').trim() || 'turn-detection/default'
+		const resolved = this.db.resolveModelOrAlias(rawModel)
+		if (!resolved || !resolved.model.enabled) {
+			return this.errorResponse(
+				404,
+				'model_not_found',
+				`Turn detection model not found: ${rawModel}`,
+			)
+		}
+		if (resolved.model.task !== 'turn_detection') {
+			return this.errorResponse(
+				400,
+				'invalid_model_task',
+				`Model '${resolved.model.id}' is a '${resolved.model.task}' model and cannot be used for /v1/audio/turn-detection.`,
+			)
+		}
+
+		const { model, aliasUsed } = resolved
+		const rawPreroll = form.get('preroll_chunks')
+		const parsedPreroll =
+			typeof rawPreroll === 'string' && rawPreroll.trim() ? Number(rawPreroll.trim()) : 4
+		const prerollChunks =
+			Number.isFinite(parsedPreroll) && parsedPreroll >= 0 ? Math.round(parsedPreroll) : 4
+		const rawPlaying = String(form.get('playing') ?? '')
+			.trim()
+			.toLowerCase()
+		const playing = rawPlaying === 'true' || rawPlaying === '1'
+		const audioBytes = new Uint8Array(await file.arrayBuffer())
+
+		let tdResult: NormalizedTurnDetectionResult
+		let queueMs = 0
+		try {
+			const exec = await this.runtimes.executeOnModel(model, async (ctx, driver) => {
+				if (!driver.detectTurns) {
+					throw new Error(`Driver ${driver.kind} does not support turn detection`)
+				}
+				return driver.detectTurns(
+					{
+						audioBytes,
+						filename: file.name || 'audio.wav',
+						mimeType: file.type || 'audio/wav',
+						prerollChunks,
+						playing,
+					},
+					ctx,
+				)
+			})
+			tdResult = exec.result
+			queueMs = exec.queueMs
+		} catch (error) {
+			const totalMs = performance.now() - startedAt
+			const msg = error instanceof Error ? error.message : String(error)
+			const httpStatus =
+				error instanceof WorkerHttpError
+					? error.httpStatus
+					: error instanceof MemoryBudgetError
+						? 503
+						: 500
+			this.db.recordUsageEvent({
+				id: randomUUID(),
+				requestId,
+				task: 'turn_detection',
+				modelId: model.id,
+				aliasUsed,
+				runtimeId: model.runtimeId,
+				caller,
+				voiceId: null,
+				status: 'error',
+				httpStatus,
+				audioDurationMs: null,
+				inputChars: null,
+				outputChars: null,
+				outputBytes: null,
+				queueMs: Number(queueMs.toFixed(2)),
+				decodeMs: null,
+				totalMs: Number(totalMs.toFixed(2)),
+				rtfx: null,
+				warnings: [],
+				errorMessage: this.sanitizeMessage(msg),
+				createdAt: new Date().toISOString(),
+			})
+			throw error
+		}
+
+		const totalMs = performance.now() - startedAt
+		const audioDurationMs = Math.round(tdResult.durationSec * 1000)
+		const rtfx =
+			tdResult.decodeMs > 0 && audioDurationMs > 0
+				? Number((audioDurationMs / tdResult.decodeMs).toFixed(2))
+				: null
+
+		this.db.recordUsageEvent({
+			id: randomUUID(),
+			requestId,
+			task: 'turn_detection',
+			modelId: model.id,
+			aliasUsed,
+			runtimeId: model.runtimeId,
+			caller,
+			voiceId: null,
+			status: 'ok',
+			httpStatus: 200,
+			audioDurationMs,
+			inputChars: null,
+			outputChars: null,
+			outputBytes: null,
+			queueMs: Number(queueMs.toFixed(2)),
+			decodeMs: Number(tdResult.decodeMs.toFixed(2)),
+			totalMs: Number(totalMs.toFixed(2)),
+			rtfx,
+			warnings: tdResult.warnings,
+			errorMessage: null,
+			createdAt: new Date().toISOString(),
+		})
+
+		const headers: Record<string, string> = {
+			'X-Decode-Ms': tdResult.decodeMs.toFixed(2),
+			'X-Kiwy-Queue-Ms': queueMs.toFixed(2),
+			'X-Kiwy-Model': model.id,
+			'X-Kiwy-Runtime': model.runtimeId,
+			'X-Kiwy-Request-Id': requestId,
+		}
+		if (tdResult.warnings.length > 0) {
+			headers['X-Kiwy-Warnings'] = tdResult.warnings.join(',')
+		}
+
+		const payload: TurnDetectionResponse = {
+			task: 'turn_detection',
+			model: model.id,
+			duration: tdResult.durationSec,
+			chunkMs: tdResult.chunkMs,
+			prerollChunks: tdResult.prerollChunks,
+			medianStepMs: tdResult.medianStepMs,
+			chunks: tdResult.chunks,
+			events: tdResult.events,
+		}
+		return this.jsonResponse(payload, 200, headers)
+	}
+
+	private validateTurnDetectionStreamRequest(
+		url: URL,
+	): { ok: true; model: ModelRow; aliasUsed: string | null } | { ok: false; response: Response } {
+		const rawModel = url.searchParams.get('model')?.trim() || 'turn-detection/default'
+		const resolved = this.db.resolveModelOrAlias(rawModel)
+		if (!resolved || !resolved.model.enabled) {
+			return {
+				ok: false,
+				response: this.errorResponse(
+					404,
+					'model_not_found',
+					`Turn detection model not found: ${rawModel}`,
+				),
+			}
+		}
+		if (resolved.model.task !== 'turn_detection') {
+			return {
+				ok: false,
+				response: this.errorResponse(
+					400,
+					'invalid_model_task',
+					`Model '${resolved.model.id}' is a '${resolved.model.task}' model and cannot be used for /v1/audio/turn-detection/realtime.`,
+				),
+			}
+		}
+		const caps = resolved.model.capabilities as TurnDetectionCapabilities
+		if (!caps.streaming) {
+			return {
+				ok: false,
+				response: this.errorResponse(
+					400,
+					'streaming_not_supported',
+					`Model '${resolved.model.id}' does not support realtime turn detection streaming.`,
+				),
+			}
+		}
+		const rawSr = Number(url.searchParams.get('sr') ?? url.searchParams.get('sampleRate') ?? 16000)
+		if (rawSr !== 16000) {
+			return {
+				ok: false,
+				response: this.errorResponse(
+					400,
+					'unsupported_rate',
+					`Realtime turn detection requires 16000 Hz PCM16 audio (got ${rawSr}).`,
+				),
+			}
+		}
+		return { ok: true, model: resolved.model, aliasUsed: resolved.aliasUsed }
+	}
+
+	async prepareTurnDetectionStream(
+		req: Request,
+	): Promise<{ ok: true; ctx: DiarizationStreamContext } | { ok: false; response: Response }> {
+		const url = new URL(req.url)
+		const validation = this.validateTurnDetectionStreamRequest(url)
+		if (!validation.ok) return validation
+
+		const rawPreroll = Number(url.searchParams.get('preroll_chunks') ?? 4)
+		const prerollChunks =
+			Number.isFinite(rawPreroll) && rawPreroll >= 0 ? Math.round(rawPreroll) : 4
+		const sessionId =
+			url.searchParams.get('session_id')?.trim() || `atd-${randomUUID().slice(0, 8)}`
+
+		try {
+			const lease = await this.runtimes.acquireStream(validation.model)
+			return {
+				ok: true,
+				ctx: {
+					kind: 'turn_detection',
+					lease,
+					aliasUsed: validation.aliasUsed,
+					caller: resolveCaller(req),
+					requestId: `req-${randomUUID().slice(0, 12)}`,
+					sessionId,
+					sampleRate: 16000,
+					prefix: 'atd',
+					minSwitchMs: 0,
+					prerollChunks,
+					startedAt: performance.now(),
+					pcmBytesReceived: 0,
+					upstream: null,
+					pendingFrames: [],
+					mockChunkIndex: 0,
+					closed: false,
+				},
+			}
+		} catch (error) {
+			if (error instanceof MemoryBudgetError) {
+				return {
+					ok: false,
+					response: this.errorResponse(503, 'memory_budget_exceeded', error.message, {
+						requiredMb: error.requiredMb,
+						availableMb: Math.round(error.availableMb),
+						activeRuntimes: error.activeRuntimes,
+					}),
+				}
+			}
+			const msg = error instanceof Error ? error.message : String(error)
+			return { ok: false, response: this.errorResponse(500, 'stream_init_failed', msg) }
+		}
+	}
+
 	private validateDiarizationStreamRequest(
 		url: URL,
 	): { ok: true; model: ModelRow; aliasUsed: string | null } | { ok: false; response: Response } {
@@ -2193,6 +2487,7 @@ export class KiwyApp {
 			return {
 				ok: true,
 				ctx: {
+					kind: 'diarization',
 					lease,
 					aliasUsed: validation.aliasUsed,
 					caller: resolveCaller(req),
@@ -2201,6 +2496,7 @@ export class KiwyApp {
 					sampleRate,
 					prefix,
 					minSwitchMs,
+					prerollChunks: 0,
 					startedAt: performance.now(),
 					pcmBytesReceived: 0,
 					upstream: null,
@@ -2247,7 +2543,7 @@ export class KiwyApp {
 		this.db.recordUsageEvent({
 			id: randomUUID(),
 			requestId: ctx.requestId,
-			task: 'diarization',
+			task: ctx.kind,
 			modelId: ctx.lease.model.id,
 			aliasUsed: ctx.aliasUsed,
 			runtimeId: ctx.lease.runtime.id,
@@ -2353,6 +2649,7 @@ export class KiwyApp {
 }
 
 export interface DiarizationStreamContext {
+	kind: 'diarization' | 'turn_detection'
 	lease: StreamLease
 	aliasUsed: string | null
 	caller: string
@@ -2361,6 +2658,7 @@ export interface DiarizationStreamContext {
 	sampleRate: number
 	prefix: string
 	minSwitchMs: number
+	prerollChunks: number
 	startedAt: number
 	pcmBytesReceived: number
 	upstream: WebSocket | null
@@ -2391,10 +2689,14 @@ export function startKiwyServer(
 		fetch: async (req, srv) => {
 			const url = new URL(req.url)
 			if (
-				url.pathname === '/v1/audio/diarization/realtime' &&
+				(url.pathname === '/v1/audio/diarization/realtime' ||
+					url.pathname === '/v1/audio/turn-detection/realtime') &&
 				req.headers.get('upgrade')?.toLowerCase() === 'websocket'
 			) {
-				const prepared = await app.prepareDiarizationStream(req)
+				const prepared =
+					url.pathname === '/v1/audio/turn-detection/realtime'
+						? await app.prepareTurnDetectionStream(req)
+						: await app.prepareDiarizationStream(req)
 				if (!prepared.ok) {
 					return prepared.response
 				}
@@ -2416,15 +2718,23 @@ export function startKiwyServer(
 			open(ws) {
 				const ctx = ws.data
 				if (ctx.lease.inProcess) return
-				const upstreamUrl = new URL(
-					'/v1/audio/diarization/realtime',
-					ctx.lease.baseUrl.replace(/^http/, 'ws'),
-				)
-				upstreamUrl.searchParams.set('session_id', ctx.sessionId)
-				upstreamUrl.searchParams.set('sampleRate', String(ctx.sampleRate))
-				upstreamUrl.searchParams.set('prefix', ctx.prefix)
-				upstreamUrl.searchParams.set('minSwitchMs', String(ctx.minSwitchMs))
-				upstreamUrl.searchParams.set('weight_dir', ctx.lease.weightAbsDir)
+				const upstreamPath =
+					ctx.kind === 'turn_detection'
+						? '/v1/audio/turn-detection/realtime'
+						: '/v1/audio/diarization/realtime'
+				const upstreamUrl = new URL(upstreamPath, ctx.lease.baseUrl.replace(/^http/, 'ws'))
+				if (ctx.kind === 'turn_detection') {
+					upstreamUrl.searchParams.set('sr', String(ctx.sampleRate))
+					upstreamUrl.searchParams.set('preroll_chunks', String(ctx.prerollChunks))
+					upstreamUrl.searchParams.set('model', ctx.lease.model.id)
+					upstreamUrl.searchParams.set('weight_dir', ctx.lease.weightAbsDir)
+				} else {
+					upstreamUrl.searchParams.set('session_id', ctx.sessionId)
+					upstreamUrl.searchParams.set('sampleRate', String(ctx.sampleRate))
+					upstreamUrl.searchParams.set('prefix', ctx.prefix)
+					upstreamUrl.searchParams.set('minSwitchMs', String(ctx.minSwitchMs))
+					upstreamUrl.searchParams.set('weight_dir', ctx.lease.weightAbsDir)
+				}
 
 				const upstream = new WebSocket(upstreamUrl.toString())
 				ctx.upstream = upstream
@@ -2466,11 +2776,17 @@ export function startKiwyServer(
 						message instanceof Uint8Array
 							? new Uint8Array(message)
 							: new Uint8Array(message as ArrayBufferLike)
-					if (bytes.byteLength > 8) {
+					if (ctx.kind === 'turn_detection') {
+						ctx.pcmBytesReceived += bytes.byteLength
+					} else if (bytes.byteLength > 8) {
 						ctx.pcmBytesReceived += bytes.byteLength - 8
 					}
 					if (ctx.lease.inProcess) {
-						handleMockDiarizationBinaryFrame(ws, ctx, bytes)
+						if (ctx.kind === 'turn_detection') {
+							handleMockTurnDetectionBinaryFrame(ws, ctx, bytes)
+						} else {
+							handleMockDiarizationBinaryFrame(ws, ctx, bytes)
+						}
 						return
 					}
 					if (ctx.upstream && ctx.upstream.readyState === WebSocket.OPEN) {
@@ -2482,7 +2798,11 @@ export function startKiwyServer(
 				}
 
 				if (ctx.lease.inProcess) {
-					handleMockDiarizationControlMessage(ws, ctx, message)
+					if (ctx.kind === 'turn_detection') {
+						handleMockTurnDetectionControlMessage(ws, ctx, message)
+					} else {
+						handleMockDiarizationControlMessage(ws, ctx, message)
+					}
 					return
 				}
 				if (ctx.upstream && ctx.upstream.readyState === WebSocket.OPEN) {
@@ -2558,6 +2878,53 @@ function handleMockDiarizationControlMessage(
 		} else if (msg.type === 'reset') {
 			ctx.mockChunkIndex = 0
 			ws.send(JSON.stringify({ type: 'reset_ok' }))
+		}
+	} catch {
+		// Ignore malformed control frames.
+	}
+}
+
+function handleMockTurnDetectionBinaryFrame(
+	ws: Bun.ServerWebSocket<DiarizationStreamContext>,
+	ctx: DiarizationStreamContext,
+	bytes: Uint8Array,
+): void {
+	const samples = Math.floor(bytes.byteLength / 2)
+	const nTicks = Math.max(1, Math.floor(samples / 5120))
+	for (let i = 0; i < nTicks; i += 1) {
+		const k = ctx.mockChunkIndex
+		ctx.mockChunkIndex += 1
+		const isStart = k === 0
+		const token = isStart ? 'taken' : 'speak'
+		ws.send(
+			JSON.stringify({
+				type: 'tick',
+				k,
+				end_ms: (k + 1) * 320,
+				raw: token,
+				token,
+				rule: null,
+				p_eot: 0.01,
+				p_speak: 0.97,
+				ms: 12.0,
+				events: isStart ? [{ type: 'turn_start', start_ms: 0, how: 'taken' }] : [],
+			}),
+		)
+	}
+}
+
+function handleMockTurnDetectionControlMessage(
+	ws: Bun.ServerWebSocket<DiarizationStreamContext>,
+	ctx: DiarizationStreamContext,
+	raw: string,
+): void {
+	try {
+		const msg = JSON.parse(raw) as { type?: string }
+		if (msg.type === 'reset') {
+			ctx.mockChunkIndex = 0
+			ws.send(JSON.stringify({ type: 'reset_ok' }))
+		} else if (msg.type === 'ping') {
+			ws.send(JSON.stringify({ type: 'pong' }))
 		}
 	} catch {
 		// Ignore malformed control frames.

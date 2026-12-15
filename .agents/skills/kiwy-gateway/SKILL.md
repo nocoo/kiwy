@@ -11,7 +11,7 @@ Kiwy is a local-only, loopback (`127.0.0.1`) OpenAI-compatible STT & TTS gateway
 
 | Surface | URL | Purpose |
 | --- | --- | --- |
-| OpenAI Data Plane | `http://127.0.0.1:37070/v1` | `/v1/models`, `/v1/audio/transcriptions`, `/v1/audio/speech`, `/v1/audio/alignments`, `/v1/audio/decisions`, `/v1/audio/diarization`, `WS /v1/audio/diarization/realtime`, `/v1/chat/completions` |
+| OpenAI Data Plane | `http://127.0.0.1:37070/v1` | `/v1/models`, `/v1/audio/transcriptions`, `/v1/audio/speech`, `/v1/audio/alignments`, `/v1/audio/decisions`, `/v1/audio/diarization`, `WS /v1/audio/diarization/realtime`, `/v1/audio/turn-detection`, `WS /v1/audio/turn-detection/realtime`, `/v1/chat/completions` |
 | Control Plane & Jobs | `http://127.0.0.1:37070/api` | `/api/live`, `/api/voices/*`, `/api/jobs/tts`, `/api/weights/*`, `/api/usage/*` |
 | Web Dashboard | `https://kiwy.dev.hexly.ai` (`:7070`) | Storage accounting, models, playground, voices, jobs, usage |
 
@@ -139,7 +139,20 @@ curl -sf -X POST http://127.0.0.1:37070/v1/chat/completions \
 - Logical alias `audio-chat/default` resolves to `realtime1-mini-thinker-4bit` (`streaming: true`, `thinking: true`, `toolCalling: true`, `multiTurnAudio: true`, `maxAudioDurationSec: 180`).
 - Supports both non-streaming JSON and SSE `stream: true` OpenAI Chat Completions (compatible with `fish-realtime/realtime/fish_duplex`).
 
-### 8. Reference Voices (`/api/voices`)
+### 8. Streaming Turn Detection (`POST /v1/audio/turn-detection` & `WS /v1/audio/turn-detection/realtime`)
+
+```sh
+# Batch turn detection on a WAV recording
+curl -sf -X POST http://127.0.0.1:37070/v1/audio/turn-detection \
+  -H "X-Kiwy-Caller: roso" \
+  -F "file=@sample.wav" \
+  -F "model=turn-detection/default"
+```
+
+- Logical alias `turn-detection/default` resolves to `realtime1-mini-atd-8bit` (native MLX 8-bit LM + BF16 causal encoder, ~4.7 GiB VRAM, 320 ms tick).
+- Realtime WebSocket `ws://127.0.0.1:37070/v1/audio/turn-detection/realtime?model=turn-detection/default&sr=16000&preroll_chunks=4` accepts raw 16 kHz mono Int16LE PCM binary frames and JSON `{"type":"playing","value":true|false}` / `{"type":"reset"}` controls, emitting one JSON `tick` per 320 ms with `raw`, `token`, `p_eot`, `p_speak`, and agent `events` (`turn_start`, `eager`, `resumed`, `turn_end`, `context_reset`). Active sessions hold a stream lease preventing eviction.
+
+### 9. Reference Voices (`/api/voices`)
 
 - List voices: `GET /api/voices` (currently `lizheng`, `liufei`, `shuangkuaisisi`, `longlangmoyue`, `longyingdielin`).
 - Upload WAV via `POST /api/voices`, auto-draft transcript via `POST /api/voices/:id/transcribe` (uses local STT), and verify in `https://kiwy.dev.hexly.ai/voices` to lock SHA-256 integrity.

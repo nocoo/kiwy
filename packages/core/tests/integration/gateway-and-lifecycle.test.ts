@@ -478,5 +478,54 @@ describe('L3 Integration: live Bun loopback server, OpenAI /v1/*, and zero path 
 		const smokeThinker = await running.app.runSmokeForModel('realtime1-mini-thinker-4bit')
 		expect(smokeThinker.ok).toBe(true)
 		expect(smokeThinker.task).toBe('audio_chat')
+
+		// 5. ATD Batch + Realtime WebSocket (/v1/audio/turn-detection & /realtime)
+		const atdForm = new FormData()
+		atdForm.append('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'call.wav')
+		const atdRes = await fetch(`${running.baseUrl}/v1/audio/turn-detection`, {
+			method: 'POST',
+			headers: { 'X-Kiwy-Caller': 'roso' },
+			body: atdForm,
+		})
+		expect(atdRes.status).toBe(200)
+		expect(atdRes.headers.get('X-Kiwy-Model')).toBe('realtime1-mini-atd-8bit')
+		const atdJson = (await atdRes.json()) as {
+			task: string
+			chunks: Array<{ token: string }>
+			events: Array<{ type: string }>
+		}
+		expect(atdJson.task).toBe('turn_detection')
+		expect(atdJson.chunks.length).toBeGreaterThan(0)
+		expect(containsHostPathLeak(atdJson, forbidden)).toBe(false)
+
+		const atdWsUrl = `${running.baseUrl.replace('http://', 'ws://')}/v1/audio/turn-detection/realtime?sr=16000&preroll_chunks=4`
+		const atdMsgs: Array<Record<string, unknown>> = []
+		await new Promise<void>((resolve, reject) => {
+			const ws = new WebSocket(atdWsUrl)
+			const pcmChunk = new Uint8Array(5360 * 2)
+			ws.onopen = () => {
+				ws.send(JSON.stringify({ type: 'playing', value: false }))
+				ws.send(pcmChunk)
+				ws.send(JSON.stringify({ type: 'reset' }))
+				ws.send(JSON.stringify({ type: 'ping' }))
+			}
+			ws.onmessage = (event) => {
+				const ev = JSON.parse(String(event.data)) as Record<string, unknown>
+				atdMsgs.push(ev)
+				if (ev.type === 'pong') {
+					ws.close(1000)
+				}
+			}
+			ws.onclose = () => resolve()
+			ws.onerror = () => reject(new Error('realtime atd ws failed'))
+		})
+		expect(atdMsgs.some((m) => m.type === 'tick' && m.token === 'taken')).toBe(true)
+		expect(atdMsgs.some((m) => m.type === 'reset_ok')).toBe(true)
+		expect(atdMsgs.some((m) => m.type === 'pong')).toBe(true)
+		expect(containsHostPathLeak(atdMsgs, forbidden)).toBe(false)
+
+		const smokeAtd = await running.app.runSmokeForModel('realtime1-mini-atd-8bit')
+		expect(smokeAtd.ok).toBe(true)
+		expect(smokeAtd.task).toBe('turn_detection')
 	})
 })

@@ -426,6 +426,46 @@ describe('Web MVVM zero-DOM ViewModels', () => {
 		expect(
 			summarizeCapabilities({
 				...sampleAlignment,
+				id: 'realtime1-mini-atd-8bit',
+				task: 'turn_detection',
+				capabilities: {
+					task: 'turn_detection',
+					batch: true,
+					streaming: true,
+					chunkMs: 320,
+					maxContextChunks: 2000,
+					prerollChunks: 4,
+					languages: ['en', 'zh'],
+				},
+			}),
+		).toEqual([
+			{ label: 'Streaming', tone: 'success' },
+			{ label: '320 ms Tick', tone: 'info' },
+			{ label: 'Preroll 4', tone: 'neutral' },
+		])
+		expect(
+			summarizeCapabilities({
+				...sampleAlignment,
+				id: 'realtime1-mini-atd-batch',
+				task: 'turn_detection',
+				capabilities: {
+					task: 'turn_detection',
+					batch: true,
+					streaming: false,
+					chunkMs: 320,
+					maxContextChunks: 2000,
+					prerollChunks: 0,
+					languages: ['en'],
+				},
+			}),
+		).toEqual([
+			{ label: 'Batch Only', tone: 'neutral' },
+			{ label: '320 ms Tick', tone: 'info' },
+			{ label: 'Preroll 0', tone: 'neutral' },
+		])
+		expect(
+			summarizeCapabilities({
+				...sampleAlignment,
 				id: 'nemotron-3-diarization-8bit',
 				task: 'diarization',
 				capabilities: {

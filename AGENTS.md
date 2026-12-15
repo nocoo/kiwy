@@ -15,7 +15,7 @@ Docs: [README](README.md) · [Architecture](docs/01-architecture.md) · [Protoco
 
 - Own weights in `KIWY_HOME/weights/`; never expose host weight/voice paths in `/v1/*` or downstream configs.
 - Bind `127.0.0.1` without auth; silently accept `Authorization: Bearer` for OpenAI SDKs.
-- Keep Control Plane Bun TS (`bun:sqlite` WAL); isolate all 9 Python workers (`mlx-whisper`, `mlx-audio-*`, `fish-drama`, `mlx-fish-thinker`) in `uv` venvs.
+- Keep Control Plane Bun TS (`bun:sqlite` WAL); isolate all 10 Python workers (`mlx-whisper`, `mlx-audio-*`, `fish-drama`, `mlx-fish-thinker`, `mlx-fish-atd`) in `uv` venvs.
 - Sync model/runtime changes across `packages/core/src/catalog.ts`, `scripts/setup-runtimes.sh`, `AGENTS.md`, and `kiwy-{models,gateway}` skills.
 - Declare `capabilities` honestly: no fake streaming on batch STT; surface ignored params via `X-Kiwy-Warnings`.
 - Keep native TTS sample rate unless requested; guard sync `/v1/audio/speech` and route long scripts to `/api/jobs/tts`.
@@ -41,5 +41,5 @@ Follows `system1-quality` ([quality-slots.yml](.github/workflows/quality-slots.y
 | Lane | Endpoint / State | Boundary |
 | --- | --- | --- |
 | Dev | `:7070` (`kiwy.dev.hexly.ai`), `:37070`, `~/.kiwy/` | Daily weights, DB, voices, jobs |
-| Workers | `127.0.0.1:18180–18299`, `~/.kiwy/runtimes/` | 9 isolated `uv` workers |
+| Workers | `127.0.0.1:18180–18299`, `~/.kiwy/runtimes/` | 10 isolated `uv` workers |
 | Tests | L1/L3: port `0` + `mkdtempSync`; L4: `:17070`/`:27070` | Synthetic WAV & mock workers |

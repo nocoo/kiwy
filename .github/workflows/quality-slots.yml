@@ -71,7 +71,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Verify Python worker syntax
-        run: python3 -m py_compile workers/mlx-whisper/worker.py workers/mlx-audio-stt/worker.py workers/mlx-audio-aligner/worker.py workers/mlx-audio-jev/worker.py workers/mlx-audio-diarizer/worker.py workers/mlx-audio-diarizer/speaker_registry.py workers/mlx-audio-diarizer/turn_tracker.py workers/fish-drama/worker.py workers/mlx-audio-tts/worker.py workers/mlx-fish-thinker/worker.py workers/mlx-fish-thinker/audio_encoder.py workers/mlx-fish-thinker/fish_mel.py workers/tests/test_workers.py
+        run: python3 -m py_compile workers/mlx-whisper/worker.py workers/mlx-audio-stt/worker.py workers/mlx-audio-aligner/worker.py workers/mlx-audio-jev/worker.py workers/mlx-audio-diarizer/worker.py workers/mlx-audio-diarizer/speaker_registry.py workers/mlx-audio-diarizer/turn_tracker.py workers/fish-drama/worker.py workers/mlx-audio-tts/worker.py workers/mlx-fish-thinker/worker.py workers/mlx-fish-thinker/audio_encoder.py workers/mlx-fish-thinker/fish_mel.py workers/mlx-fish-atd/worker.py workers/mlx-fish-atd/atd_mlx.py workers/mlx-fish-atd/audio_mel.py workers/mlx-fish-atd/decode_chain.py workers/tests/test_workers.py
       - name: Record tested SHA
         id: record-sha
         if: always()

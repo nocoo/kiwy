@@ -1,7 +1,15 @@
 import type { ModelTask, RuntimeStatus } from '@kiwy/shared'
 import { Badge } from '@nocoo/basalt/components/badge'
 import { TAG_COLORS, type TagColor } from '@nocoo/basalt/components/tag-badge'
-import { AudioWaveform, MessageSquare, Mic, Timer, Users, Volume2 } from '@nocoo/basalt/icons'
+import {
+	Activity,
+	AudioWaveform,
+	MessageSquare,
+	Mic,
+	Timer,
+	Users,
+	Volume2,
+} from '@nocoo/basalt/icons'
 import type { ComponentType } from 'react'
 import { formatRuntimeStatusLabel, formatTaskLabel } from '../viewmodels/badge-format.state.ts'
 import { runtimeStatusTone } from '../viewmodels/models.state.ts'
@@ -16,6 +24,7 @@ const TASK_STYLES: Record<ModelTask | 'job_tts', { color: TagColor; icon: TaskIc
 	diarization: { color: 'violet', icon: Users },
 	audio_decision: { color: 'rose', icon: AudioWaveform },
 	audio_chat: { color: 'teal', icon: MessageSquare },
+	turn_detection: { color: 'info', icon: Activity },
 }
 
 export function TaskTag({ task }: { task: ModelTask | 'job_tts' }) {

@@ -9,7 +9,7 @@ Kiwy owns all local audio ML model weights under `~/.kiwy/weights/` and isolates
 
 The single source of truth for built-in models, runtimes, ports, capabilities, and default aliases is `packages/core/src/catalog.ts` (`BUILTIN_CATALOG`), paired with `scripts/setup-runtimes.sh`.
 
-## Onboarded Model & Runtime Catalog (11 Models / 9 Runtimes)
+## Onboarded Model & Runtime Catalog (12 Models / 10 Runtimes)
 
 | Task | Model ID | Default Alias | Weight Asset ID | Upstream HF Repo | Quant | Runtime (`Port` / Policy) | Size |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -24,6 +24,7 @@ The single source of truth for built-in models, runtimes, ports, capabilities, a
 | `audio_decision` | `qwen-audio-3.1-jev-4bit` | `audio-decision/default` | `mlx-qwen-audio-3.1-jev-4bit` | `vanch007/Qwen-Audio-3.1-Jev-MLX-4bit` | `4bit` | `mlx-audio-jev` (`:18185` / `ondemand`) | ~19.9 GiB |
 | `diarization` | `nemotron-3-diarization-8bit` | `diarization/default` | `mlx-nemotron-3-diarization-8bit` | `mlx-community/Nemotron-3-Diarization-8bit` | `8bit` | `mlx-audio-diarizer` (`:18186` / `ondemand`) | ~102 MiB |
 | `audio_chat` | `realtime1-mini-thinker-4bit` | `audio-chat/default` | `mlx-realtime1-mini-thinker-4bit` | `pratikgx/realtime1-mini-thinker-mlx-4bit` | `4bit` | `mlx-fish-thinker` (`:18188` / `ondemand`) | ~19.4 GiB |
+| `turn_detection` | `realtime1-mini-atd-8bit` | `turn-detection/default` | `mlx-realtime1-mini-atd-8bit` | `fishaudio/realtime1-mini-atd` | `8bit-lm-bf16-enc` | `mlx-fish-atd` (`:18189` / `ondemand`) | ~4.74 GiB |
 
 Residency policies:
 - `pinned`: Kept warm (`mlx-whisper`).
@@ -41,7 +42,7 @@ Run from `/Users/nocoo/workspace/personal/kiwy` (requires Apple Silicon macOS, `
    ```
 2. **Provision isolated Python 3.12 runtimes** (`~/.kiwy/runtimes/<runtime-id>/.venv`):
    ```sh
-   bun run runtimes:setup                        # All 9 runtimes
+   bun run runtimes:setup                        # All 10 runtimes
    bash scripts/setup-runtimes.sh <runtime-id>   # Or a single runtime
    ```
    - `mlx-audio-cohere` and `mlx-audio-jev` install from GitHub (`git+https://github.com/...`); prefix with proxy if GitHub is unreachable.

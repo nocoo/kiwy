@@ -8,6 +8,7 @@ import type {
 	DiarizationResponse,
 	OpenAiWordTiming,
 	SttCapabilities,
+	TurnDetectionResponse,
 } from '@kiwy/shared'
 import { parseWavBuffer } from '../audio/wav.ts'
 import type {
@@ -25,6 +26,8 @@ import type {
 	NormalizedSttResult,
 	NormalizedTtsRequest,
 	NormalizedTtsResult,
+	NormalizedTurnDetectionRequest,
+	NormalizedTurnDetectionResult,
 	RuntimeDriver,
 	WorkerLaunchSpec,
 } from './types.ts'
@@ -442,6 +445,54 @@ async function callWorkerAudioChatStream(
 	return res
 }
 
+async function callWorkerTurnDetection(
+	fetchFn: FetchLike,
+	req: NormalizedTurnDetectionRequest,
+	ctx: DriverCallContext,
+): Promise<NormalizedTurnDetectionResult> {
+	const form = new FormData()
+	const copied = new Uint8Array(req.audioBytes.byteLength)
+	copied.set(req.audioBytes)
+	form.append('file', new Blob([copied], { type: req.mimeType || 'audio/wav' }), req.filename)
+	form.append('model', ctx.model.id)
+	form.append('weight_dir', ctx.weightAbsDir)
+	if (typeof req.prerollChunks === 'number') {
+		form.append('preroll_chunks', String(req.prerollChunks))
+	}
+	if (typeof req.playing === 'boolean') {
+		form.append('playing', req.playing ? 'true' : 'false')
+	}
+
+	const started = performance.now()
+	const res = await fetchFn(`${ctx.baseUrl}/v1/audio/turn-detection`, {
+		method: 'POST',
+		body: form,
+		signal: ctx.signal,
+	})
+	if (!res.ok) {
+		await parseWorkerError(res, 'worker_turn_detection_failed', 'Worker turn detection')
+	}
+
+	const headerDecodeMs = Number(res.headers.get('X-Decode-Ms'))
+	const decodeMs =
+		Number.isFinite(headerDecodeMs) && headerDecodeMs > 0
+			? headerDecodeMs
+			: performance.now() - started
+	const payload = (await res.json()) as Partial<TurnDetectionResponse>
+
+	return {
+		model: ctx.model.id,
+		durationSec: Number(payload.duration ?? 0),
+		chunkMs: Number(payload.chunkMs ?? 320),
+		prerollChunks: Number(payload.prerollChunks ?? req.prerollChunks ?? 4),
+		medianStepMs: Number(payload.medianStepMs ?? 0),
+		chunks: Array.isArray(payload.chunks) ? payload.chunks : [],
+		events: Array.isArray(payload.events) ? payload.events : [],
+		decodeMs,
+		warnings: [],
+	}
+}
+
 export class MlxWhisperDriver implements RuntimeDriver {
 	readonly kind = 'mlx-whisper' as const
 	private readonly fetchFn: FetchLike
@@ -629,6 +680,32 @@ export class MlxFishThinkerDriver implements RuntimeDriver {
 
 	chatStream(req: NormalizedAudioChatRequest, ctx: DriverCallContext): Promise<Response> {
 		return callWorkerAudioChatStream(this.fetchFn, req, ctx)
+	}
+
+	unload(ctx: DriverCallContext): Promise<void> {
+		return callWorkerUnload(this.fetchFn, ctx)
+	}
+}
+
+export class MlxFishAtdDriver implements RuntimeDriver {
+	readonly kind = 'mlx-fish-atd' as const
+	private readonly fetchFn: FetchLike
+
+	constructor(fetchFn: FetchLike = fetch) {
+		this.fetchFn = fetchFn
+	}
+
+	buildLaunchSpec(ctx: DriverLaunchContext): WorkerLaunchSpec {
+		return buildStandardPythonLaunchSpec('mlx-fish-atd', ctx, [], {
+			HF_HUB_OFFLINE: '1',
+		})
+	}
+
+	detectTurns(
+		req: NormalizedTurnDetectionRequest,
+		ctx: DriverCallContext,
+	): Promise<NormalizedTurnDetectionResult> {
+		return callWorkerTurnDetection(this.fetchFn, req, ctx)
 	}
 
 	unload(ctx: DriverCallContext): Promise<void> {

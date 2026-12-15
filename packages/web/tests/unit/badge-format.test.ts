@@ -24,6 +24,7 @@ describe('badge-format ViewModel', () => {
 		expect(formatTaskLabel('diarization')).toBe('Diarization')
 		expect(formatTaskLabel('audio_decision')).toBe('Audio Decision')
 		expect(formatTaskLabel('audio_chat')).toBe('Audio Chat')
+		expect(formatTaskLabel('turn_detection')).toBe('Turn Detection')
 		expect(formatRuntimeStatusLabel('ready')).toBe('Ready')
 		expect(formatWeightStatusLabel('corrupted')).toBe('Corrupted')
 		expect(formatJobStatusLabel('postprocessing')).toBe('Post-processing')
@@ -33,6 +34,7 @@ describe('badge-format ViewModel', () => {
 		expect(formatDriverLabel('mlx-audio-jev')).toBe('MLX-Audio Jev')
 		expect(formatDriverLabel('mlx-audio-diarizer')).toBe('MLX-Audio Diarizer')
 		expect(formatDriverLabel('mlx-fish-thinker')).toBe('MLX Fish Thinker')
+		expect(formatDriverLabel('mlx-fish-atd')).toBe('MLX Fish ATD')
 		expect(formatAliasLabel(' stt/default ')).toBe('stt/default')
 	})
 

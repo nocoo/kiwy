@@ -9,6 +9,8 @@ import type {
 	OpenAiWordTiming,
 	SttCapabilities,
 	TtsCapabilities,
+	TurnDetectionChunk,
+	TurnDetectionEvent,
 } from '@kiwy/shared'
 import { createSyntheticWav, parseWavBuffer } from '../audio/wav.ts'
 import type {
@@ -26,6 +28,8 @@ import type {
 	NormalizedSttResult,
 	NormalizedTtsRequest,
 	NormalizedTtsResult,
+	NormalizedTurnDetectionRequest,
+	NormalizedTurnDetectionResult,
 	RuntimeDriver,
 	WorkerLaunchSpec,
 } from './types.ts'
@@ -342,6 +346,57 @@ export class MockRuntimeDriver implements RuntimeDriver {
 			status: 200,
 			headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
 		})
+	}
+
+	async detectTurns(
+		req: NormalizedTurnDetectionRequest,
+		ctx: DriverCallContext,
+	): Promise<NormalizedTurnDetectionResult> {
+		let durationMs = 1000
+		try {
+			durationMs = Math.max(320, parseWavBuffer(req.audioBytes).durationMs)
+		} catch {
+			durationMs = Math.max(320, Math.round((req.audioBytes.byteLength / 32000) * 1000))
+		}
+		const nChunks = Math.max(1, Math.floor(durationMs / 320))
+		const chunks: TurnDetectionChunk[] = []
+		const events: TurnDetectionEvent[] = []
+		for (let i = 0; i < nChunks; i += 1) {
+			const endMs = (i + 1) * 320
+			const isStart = i === 0
+			const isEnd = i === nChunks - 1 && nChunks > 1
+			const tok = isStart ? 'taken' : isEnd ? 'turn_end' : 'speak'
+			const evs: TurnDetectionEvent[] = isStart
+				? [{ type: 'turn_start', start_ms: 0, how: 'taken' }]
+				: isEnd
+					? [{ type: 'turn_end', trigger: 'model' }]
+					: []
+			chunks.push({
+				chunk: i,
+				endMs,
+				raw: tok,
+				token: tok,
+				rule: null,
+				pEot: isEnd ? 0.94 : 0.02,
+				pSpeak: isEnd ? 0.03 : 0.96,
+				stepMs: 12.5,
+				events: evs,
+			})
+			for (const ev of evs) {
+				events.push({ chunk: i, endMs, ...ev })
+			}
+		}
+		return {
+			model: ctx.model.id,
+			durationSec: Number((durationMs / 1000).toFixed(3)),
+			chunkMs: 320,
+			prerollChunks: req.prerollChunks ?? 4,
+			medianStepMs: 12.5,
+			chunks,
+			events,
+			decodeMs: Number((nChunks * 12.5).toFixed(2)),
+			warnings: [],
+		}
 	}
 
 	async unload(): Promise<void> {

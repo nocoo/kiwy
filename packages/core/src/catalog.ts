@@ -440,6 +440,41 @@ export const BUILTIN_CATALOG: readonly CatalogModelSpec[] = [
 		defaults: { temperature: 0.6, max_tokens: 512 },
 		defaultAliases: ['audio-chat/default'],
 	},
+	{
+		assetId: 'mlx-realtime1-mini-atd-8bit',
+		modelId: 'realtime1-mini-atd-8bit',
+		displayName: 'Fish Realtime1-Mini ATD (8-bit MLX)',
+		task: 'turn_detection',
+		family: 'Fish Realtime ATD',
+		vendor: 'fish',
+		sourceRepo: 'fishaudio/realtime1-mini-atd',
+		quantization: '8bit-lm-bf16-enc',
+		license: 'Fish-Audio-Community-1.1',
+		upstreamModelRef: 'realtime1-mini-atd-8bit',
+		runtime: {
+			id: 'mlx-fish-atd',
+			displayName: 'MLX Fish ATD Worker (On Demand)',
+			driver: 'mlx-fish-atd',
+			kind: 'turn_detection',
+			port: 18189,
+			residency: 'ondemand',
+			idleUnloadSec: 600,
+			estResidentMb: 4900,
+			estPeakMb: 5500,
+			config: {},
+		},
+		capabilities: {
+			task: 'turn_detection',
+			batch: true,
+			streaming: true,
+			chunkMs: 320,
+			maxContextChunks: 2000,
+			prerollChunks: 4,
+			languages: ['en', 'zh'],
+		},
+		defaults: { prerollChunks: 4 },
+		defaultAliases: ['turn-detection/default'],
+	},
 ]
 
 export function findCatalogSpecByAssetId(assetId: string): CatalogModelSpec | undefined {
@@ -520,6 +555,14 @@ export function seedMockCatalog(paths: KiwyHomePaths, db: KiwyDatabase): void {
 			quantization: '4bit',
 			license: 'Fish-Audio-Community-1.1',
 			payload: 'mock-weight-fish-thinker-v1'.repeat(32),
+		},
+		{
+			id: 'mock-realtime1-mini-atd',
+			displayName: 'Fish Realtime1-Mini ATD (Mock)',
+			sourceRepo: 'fishaudio/realtime1-mini-atd',
+			quantization: '8bit-lm-bf16-enc',
+			license: 'Fish-Audio-Community-1.1',
+			payload: 'mock-weight-fish-atd-v1'.repeat(16),
 		},
 	]
 
@@ -672,6 +715,23 @@ export function seedMockCatalog(paths: KiwyHomePaths, db: KiwyDatabase): void {
 			idleUnloadSec: 600,
 			estResidentMb: 1024,
 			estPeakMb: 2048,
+			config: {},
+			enabled: true,
+			createdAt: now,
+			updatedAt: now,
+		},
+		{
+			id: 'mock-atd-rt',
+			displayName: 'Mock MLX Fish ATD Runtime',
+			driver: 'mock',
+			kind: 'turn_detection',
+			venvRelPath: 'mock-atd-rt',
+			host: '127.0.0.1',
+			port: 18199,
+			residency: 'ondemand',
+			idleUnloadSec: 600,
+			estResidentMb: 512,
+			estPeakMb: 1024,
 			config: {},
 			enabled: true,
 			createdAt: now,
@@ -875,6 +935,29 @@ export function seedMockCatalog(paths: KiwyHomePaths, db: KiwyDatabase): void {
 			createdAt: now,
 			updatedAt: now,
 		},
+		{
+			id: 'realtime1-mini-atd-8bit',
+			displayName: 'Fish Realtime1-Mini ATD (8-bit MLX)',
+			task: 'turn_detection',
+			family: 'Fish Realtime ATD',
+			vendor: 'fish',
+			runtimeId: 'mock-atd-rt',
+			weightAssetId: 'mock-realtime1-mini-atd',
+			upstreamModelRef: 'realtime1-mini-atd-8bit',
+			capabilities: {
+				task: 'turn_detection',
+				batch: true,
+				streaming: true,
+				chunkMs: 320,
+				maxContextChunks: 2000,
+				prerollChunks: 4,
+				languages: ['en', 'zh'],
+			},
+			defaults: { prerollChunks: 4 },
+			enabled: true,
+			createdAt: now,
+			updatedAt: now,
+		},
 	]
 	for (const model of models) {
 		db.upsertModel(model)
@@ -899,6 +982,11 @@ export function seedMockCatalog(paths: KiwyHomePaths, db: KiwyDatabase): void {
 		'audio-chat/default',
 		'realtime1-mini-thinker-4bit',
 		'Default local native audio reasoning and chat model',
+	)
+	db.setAlias(
+		'turn-detection/default',
+		'realtime1-mini-atd-8bit',
+		'Default local streaming 320 ms turn detector',
 	)
 
 	const wavBytes = createSyntheticWav({
