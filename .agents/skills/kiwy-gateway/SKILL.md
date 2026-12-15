@@ -1,6 +1,6 @@
 ---
 name: kiwy-gateway
-description: "Operate Kiwy loopback STT/TTS gateway, call /v1/* and /api/jobs/tts, manage voices, and onboard consumers."
+description: "Operate Kiwy loopback audio gateway, call /v1/* and /api/jobs/tts, manage voices, and onboard consumers."
 ---
 
 # Kiwy Loopback STT & TTS Gateway
@@ -149,3 +149,4 @@ curl -sf -X POST http://127.0.0.1:37070/v1/chat/completions \
 - Reference models/voices strictly by logical ID or alias; never leak `~/.kiwy/` or host paths into consumer configs.
 - Handle `503 memory_budget_exceeded` gracefully when heavy `exclusive` models (e.g. `fish-drama-3`) contend with other local workloads.
 - Full per-consumer migration guide: [docs/04-consumer-migration-guide.md](../../../docs/04-consumer-migration-guide.md).
+- When adding, renaming, or removing models, aliases, or `/v1/*` endpoints, keep this skill, `.agents/skills/kiwy-models/SKILL.md`, and `AGENTS.md` in sync.

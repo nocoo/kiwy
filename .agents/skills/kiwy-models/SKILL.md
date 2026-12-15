@@ -1,47 +1,168 @@
 ---
 name: kiwy-models
-description: "Install, verify, upgrade, delete, and GC local STT/TTS model weights and isolated uv workers in Kiwy."
+description: "Bootstrap, inventory, upgrade, verify, delete, and GC Kiwy local models, weights, and isolated uv runtimes."
 ---
 
-# Kiwy Weights, Runtimes & Model Onboarding
+# Kiwy Models, Weights & Runtimes
 
-Kiwy owns all local STT/TTS model weights under `~/.kiwy/weights/` and isolates each Python inference engine in its own `uv` virtual environment under `~/.kiwy/runtimes/`.
+Kiwy owns all local audio ML model weights under `~/.kiwy/weights/` and isolates each Python inference engine in its own Python 3.12 `uv` virtual environment under `~/.kiwy/runtimes/<runtime-id>/.venv`.
 
-## Storage & Residency Architecture
+The single source of truth for built-in models, runtimes, ports, capabilities, and default aliases is `packages/core/src/catalog.ts` (`BUILTIN_CATALOG`), paired with `scripts/setup-runtimes.sh`.
 
-- **Weights (`~/.kiwy/weights/`)**: Immutable SHA-256-verified snapshots and deduplicated HF blobs. Disk usage is measured by deduplicated inodes; deleting a model or snapshot previews reclaimable bytes and atomically GCs unreferenced blobs.
-- **Runtimes (`~/.kiwy/runtimes/<runtime-id>/.venv`)**: Isolated Python 3.12 `uv` environments listening on `127.0.0.1:18180–18299`, spawned and supervised by the Bun TypeScript Control Plane.
-- **Residency policies**:
-  - `pinned`: Lightweight STT runtime kept warm (e.g. `mlx-whisper` on `:18180`).
-  - `ondemand`: Started on first request and reaped after idle TTL (e.g. `mlx-audio-qwen3` on `:18181`, `mlx-audio-cohere` on `:18182`, `mlx-audio-aligner` on `:18184`, `mlx-audio-jev` on `:18185`, `mlx-audio-diarizer` on `:18186`, `mlx-audio-tts` on `:18187`, `mlx-fish-thinker` on `:18188`; active WS streams protect `mlx-audio-diarizer` from eviction).
-  - `exclusive`: Heavy TTS runtime (`fish-drama` on `:18183`, ~44 GiB RAM) that evicts idle `ondemand` workers and checks macOS `memory_pressure` before launch.
+## Onboarded Model & Runtime Catalog (11 Models / 9 Runtimes)
 
-## Daily Weight & Runtime Maintenance
+| Task | Model ID | Default Alias | Weight Asset ID | Upstream HF Repo | Quant | Runtime (`Port` / Policy) | Size |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `stt` | `whisper-large-v3-turbo` | `stt/default` | `mlx-whisper-large-v3-turbo` | `mlx-community/whisper-large-v3-turbo` | `fp16` | `mlx-whisper` (`:18180` / `pinned`) | ~1.50 GiB |
+| `stt` | `whisper-small-mlx` | — | `mlx-whisper-small` | `mlx-community/whisper-small-mlx` | `fp16` | `mlx-whisper` (`:18180` / `pinned`) | ~459 MiB |
+| `stt` | `qwen3-asr-1.7b` | — | `mlx-qwen3-asr-1.7b-bf16` | `mlx-community/Qwen3-ASR-1.7B-bf16` | `bf16` | `mlx-audio-qwen3` (`:18181` / `ondemand`) | ~3.80 GiB |
+| `stt` | `cohere-transcribe-2.0` | — | `mlx-cohere-transcribe-2.0-bf16` | `mlx-community/cohere-transcribe-2.0-bf16` | `bf16` | `mlx-audio-cohere` (`:18182` / `ondemand`) | ~4.04 GiB |
+| `stt` | `cohere-transcribe-2.0-nano` | `stt/fast` | `mlx-cohere-transcribe-2.0-nano-bf16` | `mlx-community/cohere-transcribe-2.0-nano-bf16` | `bf16` | `mlx-audio-cohere` (`:18182` / `ondemand`) | ~899 MiB |
+| `tts` | `fish-drama-3` | `tts/default` | `mlx-fish-drama-3-8bit` | `mlx-community/fish-audio-drama-3-8bit` | `8bit` | `fish-drama` (`:18183` / `exclusive`) | ~39.3 GiB |
+| `tts` | `fish-s2-pro` | `tts/fast` | `mlx-fish-audio-s2-pro-8bit` | `mlx-community/fish-audio-s2-pro-8bit` | `8bit` | `mlx-audio-tts` (`:18187` / `ondemand`) | ~6.27 GiB |
+| `alignment` | `qwen3-forced-aligner-0.6b` | `alignment/default` | `mlx-qwen3-forced-aligner-0.6b-bf16` | `mlx-community/Qwen3-ForcedAligner-0.6B-bf16` | `bf16` | `mlx-audio-aligner` (`:18184` / `ondemand`) | ~1.71 GiB |
+| `audio_decision` | `qwen-audio-3.1-jev-4bit` | `audio-decision/default` | `mlx-qwen-audio-3.1-jev-4bit` | `vanch007/Qwen-Audio-3.1-Jev-MLX-4bit` | `4bit` | `mlx-audio-jev` (`:18185` / `ondemand`) | ~19.9 GiB |
+| `diarization` | `nemotron-3-diarization-8bit` | `diarization/default` | `mlx-nemotron-3-diarization-8bit` | `mlx-community/Nemotron-3-Diarization-8bit` | `8bit` | `mlx-audio-diarizer` (`:18186` / `ondemand`) | ~102 MiB |
+| `audio_chat` | `realtime1-mini-thinker-4bit` | `audio-chat/default` | `mlx-realtime1-mini-thinker-4bit` | `pratikgx/realtime1-mini-thinker-mlx-4bit` | `4bit` | `mlx-fish-thinker` (`:18188` / `ondemand`) | ~19.4 GiB |
 
-Run from `/Users/nocoo/workspace/personal/kiwy`:
+Residency policies:
+- `pinned`: Kept warm (`mlx-whisper`).
+- `ondemand`: Started on first request and reaped after `idleUnloadSec` (600s).
+- `exclusive`: Heavy runtime (`fish-drama`, ~44 GiB RAM) that evicts idle `ondemand` workers and checks macOS `memory_pressure` before launch.
+
+## Fresh-Machine Bootstrap SOP
+
+Run from `/Users/nocoo/workspace/personal/kiwy` (requires Apple Silicon macOS, `bun`, `uv`, and `ffmpeg` for TTS transcoding):
+
+1. **Install JS deps & Git hooks**:
+   ```sh
+   bun install
+   bun run hooks:install
+   ```
+2. **Provision isolated Python 3.12 runtimes** (`~/.kiwy/runtimes/<runtime-id>/.venv`):
+   ```sh
+   bun run runtimes:setup                        # All 9 runtimes
+   bash scripts/setup-runtimes.sh <runtime-id>   # Or a single runtime
+   ```
+   - `mlx-audio-cohere` and `mlx-audio-jev` install from GitHub (`git+https://github.com/...`); prefix with proxy if GitHub is unreachable.
+   - **Never `mv` a `.venv/` across directories** (shebangs hardcode the original path). Always rebuild in place via `scripts/setup-runtimes.sh`.
+3. **Ingest weights & register models/runtimes/aliases**:
+   - **Path A (Existing local HF/legacy caches)**:
+     ```sh
+     bun run kiwy -- migrate-legacy --dry-run
+     bun run kiwy -- migrate-legacy --execute --mode copy
+     ```
+   - **Path B (Clean machine — download from Hugging Face & register from `BUILTIN_CATALOG`)**:
+     Use global `hf` or `~/.kiwy/runtimes/mlx-whisper/.venv/bin/hf` (available after step 2). Note that `POST /api/weights/install` only creates the `weight_assets` row; on a fresh machine, register the weight, runtime, model, and default aliases together from `BUILTIN_CATALOG`:
+     ```sh
+     ASSET_ID="mlx-whisper-large-v3-turbo"
+     REPO="mlx-community/whisper-large-v3-turbo"
+     TMP_DIR="/tmp/kiwy-setup-${ASSET_ID}"
+     HF_BIN="${HF_BIN:-$HOME/.kiwy/runtimes/mlx-whisper/.venv/bin/hf}"
+
+     rm -rf "$TMP_DIR"
+     "$HF_BIN" download "$REPO" --local-dir "$TMP_DIR"
+     REV=$(curl -sf "https://huggingface.co/api/models/${REPO}/revision/main" | bun -e 'const d = JSON.parse(await Bun.stdin.text()); console.log(d.sha ?? "main")')
+
+     bun -e '
+     import { findCatalogSpecByAssetId } from "./packages/core/src/catalog.ts"
+     import { KiwyApp } from "./packages/core/src/server/server.ts"
+     const [assetId, sourceDir, revision] = process.argv.slice(1)
+     const spec = findCatalogSpecByAssetId(assetId)
+     if (!spec) throw new Error(`Unknown catalog asset: ${assetId}`)
+     const app = new KiwyApp()
+     try {
+       app.weights.installFromLocalDirectory({
+         id: spec.assetId, displayName: spec.displayName, sourceKind: "huggingface",
+         sourceRepo: spec.sourceRepo, sourceDir, revision,
+         quantization: spec.quantization, license: spec.license,
+       })
+       const now = new Date().toISOString()
+       app.db.upsertRuntime({
+         id: spec.runtime.id, displayName: spec.runtime.displayName, driver: spec.runtime.driver,
+         kind: spec.runtime.kind, venvRelPath: spec.runtime.id, host: "127.0.0.1",
+         port: spec.runtime.port, residency: spec.runtime.residency,
+         idleUnloadSec: spec.runtime.idleUnloadSec, estResidentMb: spec.runtime.estResidentMb,
+         estPeakMb: spec.runtime.estPeakMb, config: spec.runtime.config,
+         enabled: true, createdAt: now, updatedAt: now,
+       })
+       app.db.upsertModel({
+         id: spec.modelId, displayName: spec.displayName, task: spec.task, family: spec.family,
+         vendor: spec.vendor, runtimeId: spec.runtime.id, weightAssetId: spec.assetId,
+         upstreamModelRef: spec.upstreamModelRef, capabilities: spec.capabilities,
+         defaults: spec.defaults, enabled: true, createdAt: now, updatedAt: now,
+       })
+       for (const alias of spec.defaultAliases) {
+         app.db.setAlias(alias, spec.modelId, `Default alias for ${spec.modelId}`)
+       }
+     } finally { await app.close() }
+     ' "$ASSET_ID" "$TMP_DIR" "$REV"
+
+     rm -rf "$TMP_DIR"
+     ```
+     Repeat for each desired model from the catalog table above (all 11 weights total ~97.3 GiB).
+4. **Verify integrity & live MLX inference**:
+   ```sh
+   bun run kiwy -- status
+   bun run kiwy -- weights verify <asset-id>
+   bun run kiwy -- smoke <model-id>              # Or --all (note fish-drama-3 needs ~44 GiB RAM)
+   ```
+
+## Upgrading an Existing Weight Revision
+
+With the Kiwy daemon running (`:37070`):
 
 ```sh
-bun run kiwy -- status                       # Summary of models, weights, voices, and reclaimable space
-bun run kiwy -- weights list                 # Inspect weight assets, revisions, and verified status
-bun run kiwy -- weights verify <asset-id>    # Re-verify SHA-256 manifest integrity
-bun run kiwy -- weights gc                   # Atomically GC orphan blobs and aborted staging dirs
-bun run runtimes:setup                       # Idempotently create or rebuild ~/.kiwy/runtimes/* .venvs
+ASSET_ID="<asset-id>"
+MODEL_ID="<model-id>"
+REPO="<org/repo>"
+NEW_REV="<40-char-sha>"
+TMP_DIR="/tmp/kiwy-upgrade-${ASSET_ID}"
+HF_BIN="${HF_BIN:-$HOME/.kiwy/runtimes/mlx-whisper/.venv/bin/hf}"
+
+rm -rf "$TMP_DIR"
+"$HF_BIN" download "$REPO" --revision "$NEW_REV" --local-dir "$TMP_DIR"
+
+curl -sf -X POST "http://127.0.0.1:37070/api/weights/${ASSET_ID}/upgrade" \
+  -H "Content-Type: application/json" \
+  -d "{\"newRevision\":\"${NEW_REV}\",\"sourceDir\":\"${TMP_DIR}\"}"
+
+bun run kiwy -- weights verify "$ASSET_ID"
+bun run kiwy -- smoke "$MODEL_ID"
+bun run kiwy -- weights gc
+rm -rf "$TMP_DIR"
 ```
 
-Critical runtime pitfall:
-- **Never `mv` a `.venv/` across directories** (shebangs hardcode the original path). Always rebuild in place via `uv sync` or `bun run runtimes:setup`.
+If the new snapshot requires newer Python packages, update `scripts/setup-runtimes.sh`, rebuild with `bash scripts/setup-runtimes.sh <runtime-id>`, and re-run `bun run check && bun run test:unit && bun run test:workers`.
 
-## SOP — Onboard a New Local Model or Worker Backend
+## Daily Maintenance & Deletion
 
-1. **Reuse an existing worker or add a new one under `workers/<backend>/`**:
-   - Implement the standardized loopback worker HTTP contract (`GET /health`, `POST /transcribe` or `POST /synthesize`) and add mock contract tests in `workers/tests/test_workers.py`.
-   - Register the runtime setup in `scripts/setup-runtimes.ts` (`bun run runtimes:setup`).
-2. **Register catalog metadata & driver**:
-   - Add model definition, logical aliases, honest `capabilities` (`batch`, `streaming`, `wordTimestamps`, `hotwords`, `nativeSampleRate`), and residency policy in `packages/core/src/catalog.ts` and `packages/core/src/drivers/`.
+```sh
+bun run kiwy -- status                        # Summary of models, weights, voices, reclaimable space
+bun run kiwy -- models                        # Registered models and aliases
+bun run kiwy -- weights list                  # Installed weight assets, revisions, sizes
+bun run kiwy -- weights verify <asset-id>     # Re-verify SHA-256 manifest integrity
+bun run kiwy -- weights delete <asset-id>     # Remove weight & atomically GC unreferenced blobs
+bun run kiwy -- weights gc                    # GC orphan blobs and aborted staging dirs
+```
+
+## SOP — Adding, Updating, or Removing a Model
+
+Whenever you onboard a new model, change a runtime/alias/port, or remove a model, update **all** of these in the same change:
+
+1. **Worker & Runtime**:
+   - Add/update worker under `workers/<backend>/` (`GET /health` + task endpoint), add mock contract tests in `workers/tests/test_workers.py`, and keep `package.json` `lint:python` file list updated.
+   - Add/update the runtime venv block in `scripts/setup-runtimes.sh`.
+2. **Catalog & Driver**:
+   - Update `BUILTIN_CATALOG` and `seedMockCatalog` in `packages/core/src/catalog.ts`, plus driver logic under `packages/core/src/drivers/`.
    - Keep `packages/core` and `packages/web` ViewModels (`*.state.ts`) at `90/85` per-file coverage.
-3. **Verify before committing**:
+3. **Sync Repo Docs & Skills (Mandatory)**:
+   - Update the catalog table, counts, and residency/port notes in `.agents/skills/kiwy-models/SKILL.md`.
+   - Update endpoints, aliases, or usage examples in `.agents/skills/kiwy-gateway/SKILL.md` if API surfaces or aliases changed.
+   - Update `AGENTS.md` if runtime count, port range, commands, or invariants changed.
+4. **Verify before committing**:
    ```sh
-   bun run check && bun run test:unit && bun run test:workers && bun run test:integration
+   bun run check && bun run lint:python && bun run test:unit && bun run test:workers && bun run test:integration
    bun run build && bun run test:e2e
    bun run kiwy -- smoke <model-id>
    ```
