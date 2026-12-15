@@ -325,13 +325,13 @@ export function ResourcesView({
 					</LayerCard.Body>
 				</LayerCard>
 
-				<LayerCard className="xl:col-span-2">
+				<LayerCard className="flex flex-col xl:col-span-2">
 					<CardHeading
 						title="Live Active Workloads & Process Inspector"
 						description="Real-time executing requests plus live worker diagnostics and recent console output."
 					/>
-					<LayerCard.Body className="space-y-4">
-						<div className="space-y-2">
+					<LayerCard.Body className="flex min-h-0 flex-1 flex-col gap-4">
+						<div className="shrink-0 space-y-2">
 							<div className="flex items-center justify-between">
 								<span className="flex items-center gap-1.5 text-basalt-xs font-medium text-basalt-muted-foreground">
 									<Zap className="size-3.5 text-basalt-warning" />
@@ -375,8 +375,8 @@ export function ResourcesView({
 						</div>
 
 						{inspectedRow && (
-							<div className="space-y-2.5 border-t border-basalt-border/60 pt-3">
-								<div className="flex flex-wrap items-center justify-between gap-2">
+							<div className="flex min-h-0 flex-1 flex-col gap-2.5 border-t border-basalt-border/60 pt-3">
+								<div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
 									<span className="flex items-center gap-1.5 text-basalt-xs font-medium text-basalt-muted-foreground">
 										<Terminal className="size-3.5" />
 										Worker Log Stream ·{' '}
@@ -401,7 +401,7 @@ export function ResourcesView({
 										))}
 									</div>
 								</div>
-								<div className="max-h-44 overflow-y-auto rounded-basalt-md border border-basalt-border/60 bg-basalt-background/70 p-2.5 font-mono text-[11px] leading-relaxed">
+								<div className="min-h-44 flex-1 overflow-y-auto rounded-basalt-md border border-basalt-border/60 bg-basalt-background/70 p-2.5 font-mono text-[11px] leading-relaxed">
 									{inspectedRow.runtime.recentLogs.length === 0 ? (
 										<span className="text-basalt-muted-foreground">
 											No recent log output for {inspectedRow.runtime.runtimeId}.
