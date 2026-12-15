@@ -1,8 +1,10 @@
 import type {
 	AlignmentCapabilities,
 	AlignmentWordTiming,
+	AudioChatCapabilities,
 	AudioDecisionAnswer,
 	AudioDecisionCapabilities,
+	ChatCompletionResponse,
 	DiarizationSegmentEntry,
 	OpenAiWordTiming,
 	SttCapabilities,
@@ -14,6 +16,8 @@ import type {
 	DriverLaunchContext,
 	NormalizedAlignmentRequest,
 	NormalizedAlignmentResult,
+	NormalizedAudioChatRequest,
+	NormalizedAudioChatResult,
 	NormalizedAudioDecisionRequest,
 	NormalizedAudioDecisionResult,
 	NormalizedDiarizationRequest,
@@ -268,9 +272,106 @@ export class MockRuntimeDriver implements RuntimeDriver {
 		}
 	}
 
+	async chat(
+		req: NormalizedAudioChatRequest,
+		ctx: DriverCallContext,
+	): Promise<NormalizedAudioChatResult> {
+		const caps = ctx.model.capabilities as AudioChatCapabilities
+		const maxDur = caps.maxAudioDurationSec || 180
+		const audioDurationSec = measureMockChatAudioDurationSec(req.messages)
+		if (audioDurationSec > maxDur) {
+			throw new WorkerHttpError(
+				400,
+				'audio_too_long',
+				`Total audio duration (${audioDurationSec.toFixed(2)}s) exceeds maximum allowed ${maxDur}s.`,
+				{ maxDurationSec: maxDur, durationSec: Number(audioDurationSec.toFixed(3)) },
+			)
+		}
+		const content = buildMockAudioChatReply(req)
+		const response: ChatCompletionResponse = {
+			id: 'chatcmpl-mock-thinker',
+			object: 'chat.completion',
+			created: Math.floor(Date.now() / 1000),
+			model: ctx.model.id,
+			choices: [
+				{
+					index: 0,
+					message: {
+						role: 'assistant',
+						content,
+					},
+					finish_reason: 'stop',
+				},
+			],
+			usage: {
+				prompt_tokens: 24,
+				completion_tokens: 12,
+				total_tokens: 36,
+			},
+			kiwy: {
+				audioDurationSec: Number(audioDurationSec.toFixed(3)),
+				ttftMs: 12.0,
+				decodeMs: 26.5,
+			},
+		}
+		return {
+			response,
+			audioDurationSec: Number(audioDurationSec.toFixed(3)),
+			decodeMs: 26.5,
+			warnings: [],
+		}
+	}
+
+	async chatStream(req: NormalizedAudioChatRequest, ctx: DriverCallContext): Promise<Response> {
+		const result = await this.chat(req, ctx)
+		const content = result.response.choices[0]?.message.content ?? ''
+		const created = result.response.created
+		const chunks = [
+			`data: ${JSON.stringify({ id: result.response.id, object: 'chat.completion.chunk', created, model: ctx.model.id, choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] })}\n\n`,
+			`data: ${JSON.stringify({ id: result.response.id, object: 'chat.completion.chunk', created, model: ctx.model.id, choices: [{ index: 0, delta: { content }, finish_reason: null }] })}\n\n`,
+			`data: ${JSON.stringify({ id: result.response.id, object: 'chat.completion.chunk', created, model: ctx.model.id, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`,
+			'data: [DONE]\n\n',
+		]
+		return new Response(chunks.join(''), {
+			status: 200,
+			headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+		})
+	}
+
 	async unload(): Promise<void> {
 		// In-process mock has no resident GPU memory.
 	}
+}
+
+function measureMockChatAudioDurationSec(messages: NormalizedAudioChatRequest['messages']): number {
+	let totalSec = 0
+	for (const msg of messages) {
+		if (!Array.isArray(msg.content)) continue
+		for (const part of msg.content) {
+			if (part.type !== 'input_audio') continue
+			const raw = part.input_audio.data.includes(',')
+				? (part.input_audio.data.split(',')[1] ?? '')
+				: part.input_audio.data
+			const bytes = new Uint8Array(Buffer.from(raw, 'base64'))
+			try {
+				totalSec += Math.max(0.05, parseWavBuffer(bytes).durationMs / 1000)
+			} catch {
+				totalSec += Math.max(0.05, bytes.byteLength / 32000)
+			}
+		}
+	}
+	return totalSec
+}
+
+function buildMockAudioChatReply(req: NormalizedAudioChatRequest): string {
+	const textReply =
+		req.tools && req.tools.length > 0
+			? 'Kiwy Thinker mock response with tool context ready.'
+			: 'Kiwy Thinker mock audio reasoning ready.'
+	if (req.enableThinking) {
+		return `<think>\nAnalyzing audio clip and user prompt.\n</think>\n${textReply}`
+	}
+	return textReply
 }
 
 function tokenizeMockText(text: string): string[] {

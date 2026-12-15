@@ -1,4 +1,10 @@
-export type ModelTask = 'stt' | 'tts' | 'alignment' | 'diarization' | 'audio_decision'
+export type ModelTask =
+	| 'stt'
+	| 'tts'
+	| 'alignment'
+	| 'diarization'
+	| 'audio_decision'
+	| 'audio_chat'
 
 export type DriverKind =
 	| 'mlx-whisper'
@@ -6,11 +12,19 @@ export type DriverKind =
 	| 'mlx-audio-aligner'
 	| 'mlx-audio-jev'
 	| 'mlx-audio-diarizer'
+	| 'mlx-fish-thinker'
 	| 'fish-drama'
 	| 'mlx-audio-tts'
 	| 'mock'
 
-export type RuntimeKind = 'stt' | 'tts' | 'alignment' | 'diarization' | 'audio_decision' | 'both'
+export type RuntimeKind =
+	| 'stt'
+	| 'tts'
+	| 'alignment'
+	| 'diarization'
+	| 'audio_decision'
+	| 'audio_chat'
+	| 'both'
 
 export type RuntimeResidency = 'pinned' | 'ondemand' | 'exclusive'
 
@@ -86,12 +100,23 @@ export interface DiarizationCapabilities {
 	frameStepMs: number
 }
 
+export interface AudioChatCapabilities {
+	task: 'audio_chat'
+	streaming: boolean
+	thinking: boolean
+	toolCalling: boolean
+	multiTurnAudio: boolean
+	maxAudioDurationSec: number
+	languages: string[]
+}
+
 export type ModelCapabilities =
 	| SttCapabilities
 	| TtsCapabilities
 	| AlignmentCapabilities
 	| AudioDecisionCapabilities
 	| DiarizationCapabilities
+	| AudioChatCapabilities
 
 export interface PublicWeightAsset {
 	id: string
@@ -195,7 +220,7 @@ export interface PublicVoiceProfile {
 export interface UsageEvent {
 	id: string
 	requestId: string
-	task: 'stt' | 'tts' | 'alignment' | 'diarization' | 'audio_decision' | 'job_tts'
+	task: 'stt' | 'tts' | 'alignment' | 'diarization' | 'audio_decision' | 'audio_chat' | 'job_tts'
 	modelId: string
 	aliasUsed: string | null
 	runtimeId: string
@@ -351,6 +376,58 @@ export interface DiarizationResponse {
 	duration: number
 	speakers: string[]
 	segments: DiarizationSegmentEntry[]
+}
+
+export interface ChatCompletionAudioPart {
+	type: 'input_audio'
+	input_audio: {
+		data: string
+		format?: string
+	}
+}
+
+export interface ChatCompletionTextPart {
+	type: 'text'
+	text: string
+}
+
+export type ChatCompletionContentPart = ChatCompletionTextPart | ChatCompletionAudioPart
+
+export interface ChatCompletionMessage {
+	role: string
+	content: string | ChatCompletionContentPart[] | null
+	name?: string
+	tool_call_id?: string
+	tool_calls?: unknown[]
+}
+
+export interface ChatCompletionUsage {
+	prompt_tokens: number
+	completion_tokens: number
+	total_tokens: number
+}
+
+export interface ChatCompletionChoice {
+	index: number
+	message: {
+		role: 'assistant'
+		content: string
+	}
+	finish_reason: string | null
+}
+
+export interface ChatCompletionResponse {
+	id: string
+	object: 'chat.completion'
+	created: number
+	model: string
+	choices: ChatCompletionChoice[]
+	usage?: ChatCompletionUsage
+	kiwy?: {
+		audioDurationSec: number
+		ttftMs: number
+		decodeMs: number
+	}
 }
 
 export interface OpenAiModelEntry {

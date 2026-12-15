@@ -4,6 +4,7 @@ import type {
 	AlignmentCapabilities,
 	AlignmentResponse,
 	AudioDecisionResponse,
+	ChatCompletionResponse,
 	DiarizationResponse,
 	OpenAiWordTiming,
 	SttCapabilities,
@@ -14,6 +15,8 @@ import type {
 	DriverLaunchContext,
 	NormalizedAlignmentRequest,
 	NormalizedAlignmentResult,
+	NormalizedAudioChatRequest,
+	NormalizedAudioChatResult,
 	NormalizedAudioDecisionRequest,
 	NormalizedAudioDecisionResult,
 	NormalizedDiarizationRequest,
@@ -348,6 +351,78 @@ async function callWorkerDiarization(
 	}
 }
 
+function buildAudioChatPayload(
+	req: NormalizedAudioChatRequest,
+	ctx: DriverCallContext,
+	stream: boolean,
+): Record<string, unknown> {
+	const body: Record<string, unknown> = {
+		model: ctx.model.id,
+		weight_dir: ctx.weightAbsDir,
+		messages: req.messages,
+		stream,
+	}
+	if (req.tools && req.tools.length > 0) body.tools = req.tools
+	if (typeof req.temperature === 'number') body.temperature = req.temperature
+	if (typeof req.topP === 'number') body.top_p = req.topP
+	if (typeof req.topK === 'number') body.top_k = req.topK
+	if (typeof req.maxTokens === 'number') body.max_tokens = req.maxTokens
+	if (typeof req.enableThinking === 'boolean') {
+		body.chat_template_kwargs = { enable_thinking: req.enableThinking }
+	}
+	return body
+}
+
+async function callWorkerAudioChat(
+	fetchFn: FetchLike,
+	req: NormalizedAudioChatRequest,
+	ctx: DriverCallContext,
+): Promise<NormalizedAudioChatResult> {
+	const started = performance.now()
+	const res = await fetchFn(`${ctx.baseUrl}/v1/chat/completions`, {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify(buildAudioChatPayload(req, ctx, false)),
+		signal: ctx.signal,
+	})
+	if (!res.ok) {
+		await parseWorkerError(res, 'worker_audio_chat_failed', 'Worker audio chat')
+	}
+
+	const headerDecodeMs = Number(res.headers.get('X-Decode-Ms'))
+	const decodeMs =
+		Number.isFinite(headerDecodeMs) && headerDecodeMs > 0
+			? headerDecodeMs
+			: performance.now() - started
+	const payload = (await res.json()) as ChatCompletionResponse
+	payload.model = ctx.model.id
+	const audioDurationSec = Number(payload.kiwy?.audioDurationSec ?? 0)
+
+	return {
+		response: payload,
+		audioDurationSec,
+		decodeMs,
+		warnings: [],
+	}
+}
+
+async function callWorkerAudioChatStream(
+	fetchFn: FetchLike,
+	req: NormalizedAudioChatRequest,
+	ctx: DriverCallContext,
+): Promise<Response> {
+	const res = await fetchFn(`${ctx.baseUrl}/v1/chat/completions`, {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify(buildAudioChatPayload(req, ctx, true)),
+		signal: ctx.signal,
+	})
+	if (!res.ok) {
+		await parseWorkerError(res, 'worker_audio_chat_failed', 'Worker audio chat stream')
+	}
+	return res
+}
+
 export class MlxWhisperDriver implements RuntimeDriver {
 	readonly kind = 'mlx-whisper' as const
 	private readonly fetchFn: FetchLike
@@ -505,6 +580,36 @@ export class MlxAudioDiarizerDriver implements RuntimeDriver {
 		ctx: DriverCallContext,
 	): Promise<NormalizedDiarizationResult> {
 		return callWorkerDiarization(this.fetchFn, req, ctx)
+	}
+
+	unload(ctx: DriverCallContext): Promise<void> {
+		return callWorkerUnload(this.fetchFn, ctx)
+	}
+}
+
+export class MlxFishThinkerDriver implements RuntimeDriver {
+	readonly kind = 'mlx-fish-thinker' as const
+	private readonly fetchFn: FetchLike
+
+	constructor(fetchFn: FetchLike = fetch) {
+		this.fetchFn = fetchFn
+	}
+
+	buildLaunchSpec(ctx: DriverLaunchContext): WorkerLaunchSpec {
+		return buildStandardPythonLaunchSpec('mlx-fish-thinker', ctx, [], {
+			HF_HUB_OFFLINE: '1',
+		})
+	}
+
+	chat(
+		req: NormalizedAudioChatRequest,
+		ctx: DriverCallContext,
+	): Promise<NormalizedAudioChatResult> {
+		return callWorkerAudioChat(this.fetchFn, req, ctx)
+	}
+
+	chatStream(req: NormalizedAudioChatRequest, ctx: DriverCallContext): Promise<Response> {
+		return callWorkerAudioChatStream(this.fetchFn, req, ctx)
 	}
 
 	unload(ctx: DriverCallContext): Promise<void> {

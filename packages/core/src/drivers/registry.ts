@@ -7,6 +7,7 @@ import {
 	MlxAudioJevDriver,
 	MlxAudioSttDriver,
 	MlxAudioTtsDriver,
+	MlxFishThinkerDriver,
 	MlxWhisperDriver,
 } from './http-drivers.ts'
 import { MockRuntimeDriver } from './mock.ts'
@@ -25,6 +26,7 @@ export class DriverRegistry {
 			'mlx-audio-aligner': new MlxAudioAlignerDriver(fetchFn),
 			'mlx-audio-jev': new MlxAudioJevDriver(fetchFn),
 			'mlx-audio-diarizer': new MlxAudioDiarizerDriver(fetchFn),
+			'mlx-fish-thinker': new MlxFishThinkerDriver(fetchFn),
 			'fish-drama': new FishDramaDriver(fetchFn),
 			'mlx-audio-tts': new MlxAudioTtsDriver(fetchFn),
 			mock: new MockRuntimeDriver(),

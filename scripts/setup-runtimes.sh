@@ -79,4 +79,23 @@ if [ "$target" = "all" ] || [ "$target" = "fish-drama" ]; then
 		"uvicorn>=0.32.0"
 fi
 
+if [ "$target" = "all" ] || [ "$target" = "mlx-audio-tts" ]; then
+	provision_venv "mlx-audio-tts" \
+		"mlx-audio==0.6.3" \
+		"numpy>=2.0" \
+		"fastapi>=0.115.0" \
+		"uvicorn>=0.32.0"
+fi
+
+if [ "$target" = "all" ] || [ "$target" = "mlx-fish-thinker" ]; then
+	provision_venv "mlx-fish-thinker" \
+		"mlx>=0.32.0" \
+		"mlx-lm>=0.32.0" \
+		"transformers>=4.50.0" \
+		"numpy>=2.0" \
+		"soundfile>=0.13" \
+		"fastapi>=0.115.0" \
+		"uvicorn>=0.32.0"
+fi
+
 echo "==> Done provisioning Kiwy isolated runtimes under $RUNTIMES_DIR"

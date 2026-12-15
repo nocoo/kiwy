@@ -348,4 +348,99 @@ describe('L3 Integration: live Bun loopback server, OpenAI /v1/*, and zero path 
 		expect(received.some((e) => e.type === 'flushed')).toBe(true)
 		expect(containsHostPathLeak(received, forbidden)).toBe(false)
 	})
+
+	test('supports Fish S2 Pro TTS (tts/fast) and Thinker /v1/chat/completions (sync + SSE)', async () => {
+		const forbidden = getForbiddenHostRoots(running.app.paths)
+
+		// 1. Fish S2 Pro via tts/fast alias
+		const s2Res = await fetch(`${running.baseUrl}/v1/audio/speech`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', 'X-Kiwy-Caller': 'kiwy-test' },
+			body: JSON.stringify({
+				model: 'tts/fast',
+				voice: 'lizheng',
+				input: 'Hello from Fish S2 Pro.',
+				response_format: 'wav',
+			}),
+		})
+		expect(s2Res.status).toBe(200)
+		expect(s2Res.headers.get('X-Kiwy-Model')).toBe('fish-s2-pro')
+		expect(s2Res.headers.get('X-Audio-Sample-Rate')).toBe('44100')
+
+		// 2. Thinker non-streaming /v1/chat/completions with input_audio WAV
+		const wav = createSyntheticWav({ durationMs: 800, sampleRate: 16000 })
+		const audioB64 = Buffer.from(wav).toString('base64')
+		const chatRes = await fetch(`${running.baseUrl}/v1/chat/completions`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', 'X-Kiwy-Caller': 'roso' },
+			body: JSON.stringify({
+				model: 'audio-chat/default',
+				messages: [
+					{ role: 'system', content: 'Be brief.' },
+					{
+						role: 'user',
+						content: [
+							{ type: 'input_audio', input_audio: { data: audioB64, format: 'wav' } },
+							{ type: 'text', text: 'Summarize the speaker intent.' },
+						],
+					},
+				],
+				chat_template_kwargs: { enable_thinking: true },
+				temperature: 0.6,
+				max_tokens: 128,
+			}),
+		})
+		expect(chatRes.status).toBe(200)
+		expect(chatRes.headers.get('X-Kiwy-Model')).toBe('realtime1-mini-thinker-4bit')
+		const chatJson = (await chatRes.json()) as {
+			object: string
+			model: string
+			choices: Array<{ message: { content: string } }>
+		}
+		expect(chatJson.object).toBe('chat.completion')
+		expect(chatJson.model).toBe('realtime1-mini-thinker-4bit')
+		expect(chatJson.choices[0]?.message.content).toContain('<think>')
+		expect(containsHostPathLeak(chatJson, forbidden)).toBe(false)
+
+		// 3. Thinker streaming SSE /v1/chat/completions
+		const sseRes = await fetch(`${running.baseUrl}/v1/chat/completions`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', 'X-Kiwy-Caller': 'roso' },
+			body: JSON.stringify({
+				model: 'audio-chat/default',
+				messages: [{ role: 'user', content: 'Stream a quick reply.' }],
+				stream: true,
+				chat_template_kwargs: { enable_thinking: false },
+			}),
+		})
+		expect(sseRes.status).toBe(200)
+		expect(sseRes.headers.get('Content-Type')).toContain('text/event-stream')
+		const sseText = await sseRes.text()
+		expect(sseText).toContain('chat.completion.chunk')
+		expect(sseText).toContain('data: [DONE]')
+
+		// 4. Guards: wrong model task, bad JSON, and smoke checks
+		const wrongTaskRes = await fetch(`${running.baseUrl}/v1/chat/completions`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({
+				model: 'stt/default',
+				messages: [{ role: 'user', content: 'hi' }],
+			}),
+		})
+		expect(wrongTaskRes.status).toBe(400)
+
+		const badJsonRes = await fetch(`${running.baseUrl}/v1/chat/completions`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: '{invalid',
+		})
+		expect(badJsonRes.status).toBe(400)
+
+		const smokeS2 = await running.app.runSmokeForModel('fish-s2-pro')
+		expect(smokeS2.ok).toBe(true)
+		const smokeThinker = await running.app.runSmokeForModel('realtime1-mini-thinker-4bit')
+		expect(smokeThinker.ok).toBe(true)
+		expect(smokeThinker.task).toBe('audio_chat')
+	})
 })

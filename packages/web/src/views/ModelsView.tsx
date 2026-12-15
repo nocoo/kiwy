@@ -204,6 +204,7 @@ export function ModelsView({
 								{ value: 'alignment', label: 'Alignment' },
 								{ value: 'diarization', label: 'Diarization' },
 								{ value: 'audio_decision', label: 'Decision' },
+								{ value: 'audio_chat', label: 'Chat' },
 							]}
 						/>
 						<Select
@@ -388,7 +389,7 @@ export function ModelsView({
 				<LayerCard>
 					<CardHeading
 						title="Logical Aliases"
-						description="Stable names for downstream apps, e.g. stt/default, tts/default, alignment/default, diarization/default, and audio-decision/default."
+						description="Stable names for downstream apps, e.g. stt/default, tts/default, tts/fast, alignment/default, diarization/default, audio-decision/default, and audio-chat/default."
 					/>
 					<LayerCard.Body className="space-y-2">
 						{aliases.map((alias) => (

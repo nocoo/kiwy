@@ -148,7 +148,7 @@ describe('RuntimeManager and JobManager', () => {
 		availMb = 10_000
 		const restarted = await manager.restartRuntime('mock-stt-rt')
 		expect(restarted.status).toBe('ready')
-		expect(manager.listPublicRuntimes().length).toBe(6)
+		expect(manager.listPublicRuntimes().length).toBe(8)
 		await manager.stopAll()
 		expect(manager.getRuntimeStatus('mock-stt-rt')).toBe('stopped')
 	})

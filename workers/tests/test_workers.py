@@ -129,24 +129,43 @@ class StandardizedWorkersTest(unittest.TestCase):
         self.assertEqual(state.health_payload()["vramMb"], 0.0)
 
     def test_mlx_audio_tts_worker_contract(self) -> None:
+        pyproject = (WORKERS_ROOT / "mlx-audio-tts" / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn("mlx-audio==0.6.3", pyproject)
+
         mod = load_worker_module("mlx-audio-tts")
-        state = mod.MlxAudioTtsState(weight_dir="/tmp/kokoro", model_id="kokoro-82m")
+        state = mod.MlxAudioTtsState(weight_dir="/tmp/s2-pro", model_id="fish-s2-pro")
 
         class FakeTtsModel:
-            def generate(self, **kwargs):
-                assert kwargs["voice"] == "af_heart"
-                yield SimpleNamespace(audio=[0.1, -0.1, 0.2], sample_rate=24000)
+            sample_rate = 44100
 
-        wav_bytes, _ = mod.synthesize_tts(
+            def generate(self, **kwargs):
+                assert kwargs["voice"] == "lizheng"
+                assert kwargs["ref_audio"] == ["loaded", "/tmp/ref.wav", 44100]
+                assert kwargs["ref_text"] == "参考音频文本"
+                assert kwargs["instruct"] == "warm"
+                yield SimpleNamespace(audio=[0.1, -0.1, 0.2, 0.0], sample_rate=44100)
+
+        wav_bytes, decode_ms = mod.synthesize_tts(
             state,
-            {"input": "Hello world", "voice": "af_heart", "speed": 1.0},
+            {
+                "input": "Hello S2 Pro",
+                "voice": "lizheng",
+                "reference_audio_path": "/tmp/ref.wav",
+                "reference_text": "参考音频文本",
+                "instructions": "warm",
+                "speed": 1.0,
+            },
             loader_fn=lambda _d: FakeTtsModel(),
+            audio_loader_fn=lambda p, sr: ["loaded", p, sr],
         )
+        self.assertGreaterEqual(decode_ms, 0.0)
         with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
-            self.assertEqual(wf.getframerate(), 24000)
-            self.assertEqual(wf.getnframes(), 3)
+            self.assertEqual(wf.getframerate(), 44100)
+            self.assertEqual(wf.getnframes(), 4)
+        self.assertEqual(state.health_payload()["loadedModels"], ["fish-s2-pro"])
         state.unload()
         self.assertIsNone(state.model_obj)
+        self.assertEqual(state.health_payload()["vramMb"], 0.0)
 
     def test_mlx_audio_aligner_units_text_diagnostics_and_guards(self) -> None:
         mod = load_worker_module("mlx-audio-aligner")
@@ -461,6 +480,121 @@ class StandardizedWorkersTest(unittest.TestCase):
         self.assertEqual(payload["task"], "diarization")
         self.assertEqual(payload["speakers"], ["speaker-1", "speaker-2"])
         self.assertEqual(len(payload["segments"]), 3)
+        state.unload()
+        self.assertEqual(state.health_payload()["loadedModels"], [])
+
+    def test_mlx_fish_thinker_worker_contract(self) -> None:
+        import base64
+        import json
+
+        pyproject = (WORKERS_ROOT / "mlx-fish-thinker" / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn("mlx-lm>=0.32.0", pyproject)
+
+        mod = load_worker_module("mlx-fish-thinker")
+        args = mod.build_arg_parser().parse_args(
+            [
+                "--port",
+                "18188",
+                "--weight-dir",
+                "/tmp/thinker",
+                "--model-id",
+                "realtime1-mini-thinker-4bit",
+            ]
+        )
+        self.assertEqual(args.host, "127.0.0.1")
+        self.assertEqual(args.port, 18188)
+        self.assertGreater(mod.out_len_for_pcm_len(16000), 0)
+
+        wav_buf = io.BytesIO()
+        with wave.open(wav_buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(16000)
+            wf.writeframes(b"\x00\x00" * 8000)
+        audio_b64 = base64.b64encode(wav_buf.getvalue()).decode("ascii")
+
+        with self.assertRaises(mod.ThinkerHttpError) as bad_ctx:
+            mod.prepare_messages_and_audio([])
+        self.assertEqual(bad_ctx.exception.code, "invalid_messages")
+
+        with self.assertRaises(mod.ThinkerHttpError) as long_ctx:
+            mod.prepare_messages_and_audio(
+                [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "input_audio", "input_audio": {"data": audio_b64, "format": "wav"}}
+                        ],
+                    }
+                ],
+                max_audio_duration_sec=0.1,
+            )
+        self.assertEqual(long_ctx.exception.code, "audio_too_long")
+
+        class FakeTokenizer:
+            eos_token_id = mod.EOS_TOKEN_ID
+
+            def apply_chat_template(self, messages, **kwargs):
+                self.last_kwargs = kwargs
+                return " ".join(str(m.get("content", "")) for m in messages)
+
+            def __call__(self, text, add_special_tokens=False):
+                return {"input_ids": [1, 2, 3, 4]}
+
+            def decode(self, ids, skip_special_tokens=False):
+                mapping = {10: "Hello", 11: " ", 12: "Thinker"}
+                return "".join(mapping.get(i, "") for i in ids)
+
+        fake_tok = FakeTokenizer()
+        state = mod.MlxFishThinkerState(
+            weight_dir="/tmp/thinker",
+            model_id="realtime1-mini-thinker-4bit",
+        )
+        bundle = mod.LoadedThinkerBundle(model=object(), tokenizer=fake_tok, encoder=object())
+        payload = {
+            "model": "realtime1-mini-thinker-4bit",
+            "messages": [
+                {"role": "system", "content": "Be brief."},
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "input_audio", "input_audio": {"data": audio_b64, "format": "wav"}},
+                        {"type": "text", "text": "What did I say?"},
+                    ],
+                },
+            ],
+            "chat_template_kwargs": {"enable_thinking": False},
+            "max_tokens": 32,
+            "temperature": 0.0,
+        }
+        resp, decode_ms, dur = mod.run_chat_completion(
+            state,
+            payload,
+            loader_fn=lambda _d: bundle,
+            generator_fn=lambda *_a, **_kw: iter([10, 11, 12]),
+        )
+        self.assertGreaterEqual(decode_ms, 0.0)
+        self.assertAlmostEqual(dur, 0.5, places=2)
+        self.assertEqual(resp["choices"][0]["message"]["content"], "Hello Thinker")
+        self.assertEqual(fake_tok.last_kwargs["enable_thinking"], False)
+        self.assertEqual(state.health_payload()["loadedModels"], ["realtime1-mini-thinker-4bit"])
+
+        sse_lines = list(
+            mod.stream_chat_completion(
+                state,
+                payload,
+                loader_fn=lambda _d: bundle,
+                generator_fn=lambda *_a, **_kw: iter([10, 11, 12]),
+            )
+        )
+        self.assertTrue(sse_lines[-1].strip() == "data: [DONE]")
+        content_deltas = [
+            json.loads(line[6:])["choices"][0]["delta"].get("content", "")
+            for line in sse_lines
+            if line.startswith("data: {")
+        ]
+        self.assertEqual("".join(content_deltas), "Hello Thinker")
+
         state.unload()
         self.assertEqual(state.health_payload()["loadedModels"], [])
 

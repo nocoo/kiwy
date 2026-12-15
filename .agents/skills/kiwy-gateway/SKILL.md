@@ -11,7 +11,7 @@ Kiwy is a local-only, loopback (`127.0.0.1`) OpenAI-compatible STT & TTS gateway
 
 | Surface | URL | Purpose |
 | --- | --- | --- |
-| OpenAI Data Plane | `http://127.0.0.1:37070/v1` | `/v1/models`, `/v1/audio/transcriptions`, `/v1/audio/speech`, `/v1/audio/alignments`, `/v1/audio/decisions`, `/v1/audio/diarization`, `WS /v1/audio/diarization/realtime` |
+| OpenAI Data Plane | `http://127.0.0.1:37070/v1` | `/v1/models`, `/v1/audio/transcriptions`, `/v1/audio/speech`, `/v1/audio/alignments`, `/v1/audio/decisions`, `/v1/audio/diarization`, `WS /v1/audio/diarization/realtime`, `/v1/chat/completions` |
 | Control Plane & Jobs | `http://127.0.0.1:37070/api` | `/api/live`, `/api/voices/*`, `/api/jobs/tts`, `/api/weights/*`, `/api/usage/*` |
 | Web Dashboard | `https://kiwy.dev.hexly.ai` (`:7070`) | Storage accounting, models, playground, voices, jobs, usage |
 
@@ -66,6 +66,7 @@ curl -sf -X POST http://127.0.0.1:37070/v1/audio/speech \
 ```
 
 - Preserves native `44100 Hz` mono PCM16 WAV by default (`X-Audio-Sample-Rate: 44100`); transcoding via `ffmpeg` runs only when `response_format` or `sample_rate` explicitly requests it.
+- Logical aliases: `tts/default` (`fish-drama-3`, exclusive ~44 GiB) and `tts/fast` (`fish-s2-pro`, lightweight on-demand ~7.5 GiB).
 - Inputs exceeding the sync token guard (160 tokens) return `400 input_too_long_for_sync` — route long scripts to `/api/jobs/tts`.
 
 ### 3. Longform Async TTS (`POST /api/jobs/tts`)
@@ -125,7 +126,20 @@ curl -sf -X POST http://127.0.0.1:37070/v1/audio/diarization \
 - Logical alias `diarization/default` resolves to `nemotron-3-diarization-8bit` (`streaming: true`, `maxSpeakers: 8`, `supportsOverlap: true`).
 - Realtime WebSocket endpoint `ws://127.0.0.1:37070/v1/audio/diarization/realtime?model=diarization/default&session_id=<id>&sampleRate=16000&prefix=speaker&minSwitchMs=450` accepts binary `[uint64 LE offsetMs][Int16LE PCM]` frames and JSON `{"type":"flush"}`/`{"type":"reset"}` controls, emitting `diar_segment`, `speaker_active`, `speaker_merged`, `flushed`, and `reset_ok` events. Active WebSocket streams protect `mlx-audio-diarizer` from idle reaping and eviction.
 
-### 7. Reference Voices (`/api/voices`)
+### 7. Native Audio Reasoning & Chat (`POST /v1/chat/completions`)
+
+```sh
+AUDIO_B64=$(base64 < sample.wav | tr -d '\n')
+curl -sf -X POST http://127.0.0.1:37070/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -H "X-Kiwy-Caller: roso" \
+  -d "{\"model\":\"audio-chat/default\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"input_audio\",\"input_audio\":{\"data\":\"$AUDIO_B64\",\"format\":\"wav\"}},{\"type\":\"text\",\"text\":\"Summarize what was said.\"}]}],\"chat_template_kwargs\":{\"enable_thinking\":false}}"
+```
+
+- Logical alias `audio-chat/default` resolves to `realtime1-mini-thinker-4bit` (`streaming: true`, `thinking: true`, `toolCalling: true`, `multiTurnAudio: true`, `maxAudioDurationSec: 180`).
+- Supports both non-streaming JSON and SSE `stream: true` OpenAI Chat Completions (compatible with `fish-realtime/realtime/fish_duplex`).
+
+### 8. Reference Voices (`/api/voices`)
 
 - List voices: `GET /api/voices` (currently `lizheng`, `liufei`, `shuangkuaisisi`, `longlangmoyue`, `longyingdielin`).
 - Upload WAV via `POST /api/voices`, auto-draft transcript via `POST /api/voices/:id/transcribe` (uses local STT), and verify in `https://kiwy.dev.hexly.ai/voices` to lock SHA-256 integrity.

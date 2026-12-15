@@ -3,6 +3,8 @@ import type {
 	AlignmentWordTiming,
 	AudioDecisionAnswer,
 	AudioDecisionQuery,
+	ChatCompletionMessage,
+	ChatCompletionResponse,
 	DiarizationSegmentEntry,
 	DriverKind,
 	OpenAiWordTiming,
@@ -122,6 +124,24 @@ export interface NormalizedDiarizationResult {
 	warnings: string[]
 }
 
+export interface NormalizedAudioChatRequest {
+	messages: ChatCompletionMessage[]
+	tools?: unknown[]
+	temperature?: number
+	topP?: number
+	topK?: number
+	maxTokens?: number
+	enableThinking?: boolean
+	stream: boolean
+}
+
+export interface NormalizedAudioChatResult {
+	response: ChatCompletionResponse
+	audioDurationSec: number
+	decodeMs: number
+	warnings: string[]
+}
+
 export class WorkerHttpError extends Error {
 	readonly httpStatus: number
 	readonly code: string
@@ -154,6 +174,8 @@ export interface RuntimeDriver {
 		req: NormalizedDiarizationRequest,
 		ctx: DriverCallContext,
 	): Promise<NormalizedDiarizationResult>
+	chat?(req: NormalizedAudioChatRequest, ctx: DriverCallContext): Promise<NormalizedAudioChatResult>
+	chatStream?(req: NormalizedAudioChatRequest, ctx: DriverCallContext): Promise<Response>
 	unload?(ctx: DriverCallContext): Promise<void>
 }
 
@@ -346,6 +368,39 @@ export function parseAudioDecisionQueries(raw: string): AudioDecisionQuery[] {
 			query.scoreValues = vals
 		}
 		out.push(query)
+	}
+	return out
+}
+
+export function parseChatMessages(raw: unknown): ChatCompletionMessage[] {
+	if (!Array.isArray(raw) || raw.length === 0) {
+		throw new WorkerHttpError(400, 'invalid_messages', 'messages must be a non-empty array')
+	}
+	const out: ChatCompletionMessage[] = []
+	for (let i = 0; i < raw.length; i += 1) {
+		const item = raw[i]
+		if (!item || typeof item !== 'object' || Array.isArray(item)) {
+			throw new WorkerHttpError(400, 'invalid_messages', `messages[${i}] must be an object`)
+		}
+		const rec = item as Record<string, unknown>
+		const role = typeof rec.role === 'string' ? rec.role.trim() : ''
+		if (!role) {
+			throw new WorkerHttpError(400, 'invalid_messages', `messages[${i}].role is required`)
+		}
+		const content = rec.content
+		if (
+			content !== null &&
+			content !== undefined &&
+			typeof content !== 'string' &&
+			!Array.isArray(content)
+		) {
+			throw new WorkerHttpError(
+				400,
+				'invalid_messages',
+				`messages[${i}].content must be a string, array, or null`,
+			)
+		}
+		out.push(rec as unknown as ChatCompletionMessage)
 	}
 	return out
 }

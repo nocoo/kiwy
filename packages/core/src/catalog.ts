@@ -1,7 +1,13 @@
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { ModelCapabilities, RuntimeKind, RuntimeResidency } from '@kiwy/shared'
+import type {
+	DriverKind,
+	ModelCapabilities,
+	ModelTask,
+	RuntimeKind,
+	RuntimeResidency,
+} from '@kiwy/shared'
 import { createSyntheticWav, parseWavBuffer } from './audio/wav.ts'
 import type { KiwyDatabase, ModelRow, RuntimeRow, WeightAssetRow } from './db/database.ts'
 import type { KiwyHomePaths } from './home.ts'
@@ -10,7 +16,7 @@ export interface CatalogModelSpec {
 	assetId: string
 	modelId: string
 	displayName: string
-	task: 'stt' | 'tts' | 'alignment' | 'diarization' | 'audio_decision'
+	task: ModelTask
 	family: string
 	vendor: string
 	sourceRepo: string
@@ -20,14 +26,7 @@ export interface CatalogModelSpec {
 	runtime: {
 		id: string
 		displayName: string
-		driver:
-			| 'mlx-whisper'
-			| 'mlx-audio-stt'
-			| 'mlx-audio-aligner'
-			| 'mlx-audio-jev'
-			| 'mlx-audio-diarizer'
-			| 'fish-drama'
-			| 'mlx-audio-tts'
+		driver: Exclude<DriverKind, 'mock'>
 		kind: RuntimeKind
 		port: number
 		residency: RuntimeResidency
@@ -267,6 +266,45 @@ export const BUILTIN_CATALOG: readonly CatalogModelSpec[] = [
 		defaultAliases: ['tts/default'],
 	},
 	{
+		assetId: 'mlx-fish-audio-s2-pro-8bit',
+		modelId: 'fish-s2-pro',
+		displayName: 'Fish Audio S2 Pro (8-bit MLX)',
+		task: 'tts',
+		family: 'Fish S2',
+		vendor: 'fish',
+		sourceRepo: 'mlx-community/fish-audio-s2-pro-8bit',
+		quantization: '8bit',
+		license: 'Fish-Audio-Research',
+		upstreamModelRef: 'fish-s2-pro',
+		runtime: {
+			id: 'mlx-audio-tts',
+			displayName: 'MLX-Audio TTS Worker (On Demand)',
+			driver: 'mlx-audio-tts',
+			kind: 'tts',
+			port: 18187,
+			residency: 'ondemand',
+			idleUnloadSec: 600,
+			estResidentMb: 7500,
+			estPeakMb: 9500,
+			config: {},
+		},
+		capabilities: {
+			task: 'tts',
+			sync: true,
+			streaming: false,
+			asyncJob: true,
+			voiceCloning: true,
+			presetVoices: false,
+			multiSpeaker: true,
+			instruct: true,
+			nativeSampleRate: 44100,
+			maxSyncTokens: 160,
+			supportedFormats: ['wav', 'mp3', 'pcm'],
+		},
+		defaults: { responseFormat: 'wav', speed: 1.0 },
+		defaultAliases: ['tts/fast'],
+	},
+	{
 		assetId: 'mlx-qwen3-forced-aligner-0.6b-bf16',
 		modelId: 'qwen3-forced-aligner-0.6b',
 		displayName: 'Qwen3-ForcedAligner 0.6B (bf16 MLX)',
@@ -367,6 +405,41 @@ export const BUILTIN_CATALOG: readonly CatalogModelSpec[] = [
 		defaults: {},
 		defaultAliases: ['diarization/default'],
 	},
+	{
+		assetId: 'mlx-realtime1-mini-thinker-4bit',
+		modelId: 'realtime1-mini-thinker-4bit',
+		displayName: 'Fish Realtime1-Mini Thinker (4-bit MLX)',
+		task: 'audio_chat',
+		family: 'Fish Realtime',
+		vendor: 'fish',
+		sourceRepo: 'pratikgx/realtime1-mini-thinker-mlx-4bit',
+		quantization: '4bit',
+		license: 'Fish-Audio-Community-1.1',
+		upstreamModelRef: 'realtime1-mini-thinker-4bit',
+		runtime: {
+			id: 'mlx-fish-thinker',
+			displayName: 'MLX Fish Thinker Worker (On Demand)',
+			driver: 'mlx-fish-thinker',
+			kind: 'audio_chat',
+			port: 18188,
+			residency: 'ondemand',
+			idleUnloadSec: 600,
+			estResidentMb: 21500,
+			estPeakMb: 24500,
+			config: {},
+		},
+		capabilities: {
+			task: 'audio_chat',
+			streaming: true,
+			thinking: true,
+			toolCalling: true,
+			multiTurnAudio: true,
+			maxAudioDurationSec: 180,
+			languages: ['en', 'zh'],
+		},
+		defaults: { temperature: 0.6, max_tokens: 512 },
+		defaultAliases: ['audio-chat/default'],
+	},
 ]
 
 export function findCatalogSpecByAssetId(assetId: string): CatalogModelSpec | undefined {
@@ -431,6 +504,22 @@ export function seedMockCatalog(paths: KiwyHomePaths, db: KiwyDatabase): void {
 			quantization: '8bit',
 			license: 'NVIDIA-Open-Model',
 			payload: 'mock-weight-nemotron-diar-v1'.repeat(8),
+		},
+		{
+			id: 'mock-fish-s2-pro',
+			displayName: 'Fish Audio S2 Pro (Mock)',
+			sourceRepo: 'mlx-community/fish-audio-s2-pro-8bit',
+			quantization: '8bit',
+			license: 'Fish-Audio-Research',
+			payload: 'mock-weight-fish-s2-pro-v1'.repeat(24),
+		},
+		{
+			id: 'mock-realtime1-mini-thinker',
+			displayName: 'Fish Realtime1-Mini Thinker (Mock)',
+			sourceRepo: 'pratikgx/realtime1-mini-thinker-mlx-4bit',
+			quantization: '4bit',
+			license: 'Fish-Audio-Community-1.1',
+			payload: 'mock-weight-fish-thinker-v1'.repeat(32),
 		},
 	]
 
@@ -554,6 +643,40 @@ export function seedMockCatalog(paths: KiwyHomePaths, db: KiwyDatabase): void {
 			createdAt: now,
 			updatedAt: now,
 		},
+		{
+			id: 'mock-tts-fast-rt',
+			displayName: 'Mock MLX-Audio TTS Runtime',
+			driver: 'mock',
+			kind: 'tts',
+			venvRelPath: 'mock-tts-fast-rt',
+			host: '127.0.0.1',
+			port: 18197,
+			residency: 'ondemand',
+			idleUnloadSec: 600,
+			estResidentMb: 750,
+			estPeakMb: 1024,
+			config: {},
+			enabled: true,
+			createdAt: now,
+			updatedAt: now,
+		},
+		{
+			id: 'mock-thinker-rt',
+			displayName: 'Mock MLX Fish Thinker Runtime',
+			driver: 'mock',
+			kind: 'audio_chat',
+			venvRelPath: 'mock-thinker-rt',
+			host: '127.0.0.1',
+			port: 18196,
+			residency: 'ondemand',
+			idleUnloadSec: 600,
+			estResidentMb: 1024,
+			estPeakMb: 2048,
+			config: {},
+			enabled: true,
+			createdAt: now,
+			updatedAt: now,
+		},
 	]
 	for (const rt of runtimes) {
 		db.upsertRuntime(rt)
@@ -638,6 +761,33 @@ export function seedMockCatalog(paths: KiwyHomePaths, db: KiwyDatabase): void {
 			updatedAt: now,
 		},
 		{
+			id: 'fish-s2-pro',
+			displayName: 'Fish Audio S2 Pro (8-bit MLX)',
+			task: 'tts',
+			family: 'Fish S2',
+			vendor: 'fish',
+			runtimeId: 'mock-tts-fast-rt',
+			weightAssetId: 'mock-fish-s2-pro',
+			upstreamModelRef: 'fish-s2-pro',
+			capabilities: {
+				task: 'tts',
+				sync: true,
+				streaming: false,
+				asyncJob: true,
+				voiceCloning: true,
+				presetVoices: false,
+				multiSpeaker: true,
+				instruct: true,
+				nativeSampleRate: 44100,
+				maxSyncTokens: 160,
+				supportedFormats: ['wav', 'mp3', 'pcm'],
+			},
+			defaults: { responseFormat: 'wav', speed: 1.0 },
+			enabled: true,
+			createdAt: now,
+			updatedAt: now,
+		},
+		{
 			id: 'qwen3-forced-aligner-0.6b',
 			displayName: 'Qwen3-ForcedAligner 0.6B (bf16 MLX)',
 			task: 'alignment',
@@ -702,6 +852,29 @@ export function seedMockCatalog(paths: KiwyHomePaths, db: KiwyDatabase): void {
 			createdAt: now,
 			updatedAt: now,
 		},
+		{
+			id: 'realtime1-mini-thinker-4bit',
+			displayName: 'Fish Realtime1-Mini Thinker (4-bit MLX)',
+			task: 'audio_chat',
+			family: 'Fish Realtime',
+			vendor: 'fish',
+			runtimeId: 'mock-thinker-rt',
+			weightAssetId: 'mock-realtime1-mini-thinker',
+			upstreamModelRef: 'realtime1-mini-thinker-4bit',
+			capabilities: {
+				task: 'audio_chat',
+				streaming: true,
+				thinking: true,
+				toolCalling: true,
+				multiTurnAudio: true,
+				maxAudioDurationSec: 180,
+				languages: ['en', 'zh'],
+			},
+			defaults: { temperature: 0.6, max_tokens: 512 },
+			enabled: true,
+			createdAt: now,
+			updatedAt: now,
+		},
 	]
 	for (const model of models) {
 		db.upsertModel(model)
@@ -710,6 +883,7 @@ export function seedMockCatalog(paths: KiwyHomePaths, db: KiwyDatabase): void {
 	db.setAlias('stt/default', 'whisper-large-v3-turbo', 'Default local STT model')
 	db.setAlias('stt/fast', 'cohere-transcribe-2.0', 'Fast local multilingual STT')
 	db.setAlias('tts/default', 'fish-drama-3', 'Default local expressive TTS')
+	db.setAlias('tts/fast', 'fish-s2-pro', 'Lightweight MLX Fish S2 Pro TTS')
 	db.setAlias('alignment/default', 'qwen3-forced-aligner-0.6b', 'Default local forced aligner')
 	db.setAlias(
 		'audio-decision/default',
@@ -720,6 +894,11 @@ export function seedMockCatalog(paths: KiwyHomePaths, db: KiwyDatabase): void {
 		'diarization/default',
 		'nemotron-3-diarization-8bit',
 		'Default local streaming & batch speaker diarizer',
+	)
+	db.setAlias(
+		'audio-chat/default',
+		'realtime1-mini-thinker-4bit',
+		'Default local native audio reasoning and chat model',
 	)
 
 	const wavBytes = createSyntheticWav({

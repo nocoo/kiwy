@@ -1,6 +1,6 @@
 import type { ModelTask, RuntimeStatus } from '@kiwy/shared'
 import { Badge } from '@nocoo/basalt/components/badge'
-import { AudioWaveform, Mic, Timer, Users, Volume2 } from '@nocoo/basalt/icons'
+import { AudioWaveform, MessageSquare, Mic, Timer, Users, Volume2 } from '@nocoo/basalt/icons'
 import { formatRuntimeStatusLabel, formatTaskLabel } from '../viewmodels/badge-format.state.ts'
 import { runtimeStatusTone } from '../viewmodels/models.state.ts'
 
@@ -17,7 +17,9 @@ export function TaskTag({ task }: { task: ModelTask | 'job_tts' }) {
 				? Timer
 				: task === 'diarization'
 					? Users
-					: AudioWaveform
+					: task === 'audio_chat'
+						? MessageSquare
+						: AudioWaveform
 	return (
 		<Badge
 			tone={tone}

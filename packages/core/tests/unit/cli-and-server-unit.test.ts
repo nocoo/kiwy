@@ -658,6 +658,154 @@ describe('CLI runner and KiwyApp HTTP handlers (unit)', () => {
 					.status,
 			).toBe(426)
 
+			// Audio Chat (/v1/chat/completions) — sync, SSE stream, and error guards
+			const audioB64 = Buffer.from(wav).toString('base64')
+			const chatSyncRes = await app.handleRequest(
+				new Request('http://127.0.0.1/v1/chat/completions', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json', 'X-Kiwy-Caller': 'roso-unit' },
+					body: JSON.stringify({
+						model: 'audio-chat/default',
+						messages: [
+							{
+								role: 'user',
+								content: [
+									{ type: 'input_audio', input_audio: { data: audioB64, format: 'wav' } },
+									{ type: 'text', text: 'Summarize' },
+								],
+							},
+						],
+						tools: [{ type: 'function', function: { name: 'noop' } }],
+						temperature: 0.6,
+						top_p: 0.9,
+						top_k: 30,
+						max_tokens: 64,
+						chat_template_kwargs: { enable_thinking: true },
+					}),
+				}),
+			)
+			expect(chatSyncRes.status).toBe(200)
+			const chatSyncBody = (await chatSyncRes.json()) as {
+				choices: Array<{ message: { content: string } }>
+			}
+			expect(chatSyncBody.choices[0]?.message.content).toContain('<think>')
+
+			const chatStreamRes = await app.handleRequest(
+				new Request('http://127.0.0.1/v1/chat/completions', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json', 'X-Kiwy-Caller': 'roso-unit' },
+					body: JSON.stringify({
+						messages: [{ role: 'user', content: 'hi' }],
+						enable_thinking: false,
+						stream: true,
+					}),
+				}),
+			)
+			expect(chatStreamRes.status).toBe(200)
+			expect(await chatStreamRes.text()).toContain('data: [DONE]')
+
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/chat/completions', {
+							method: 'POST',
+							body: '{bad-json',
+						}),
+					)
+				).status,
+			).toBe(400)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/chat/completions', {
+							method: 'POST',
+							body: JSON.stringify([]),
+						}),
+					)
+				).status,
+			).toBe(400)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/chat/completions', {
+							method: 'POST',
+							body: JSON.stringify({
+								model: 'missing-chat',
+								messages: [{ role: 'user', content: 'hi' }],
+							}),
+						}),
+					)
+				).status,
+			).toBe(404)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/chat/completions', {
+							method: 'POST',
+							body: JSON.stringify({
+								model: 'stt/default',
+								messages: [{ role: 'user', content: 'hi' }],
+							}),
+						}),
+					)
+				).status,
+			).toBe(400)
+
+			// Trigger audio_too_long on sync and stream paths
+			const tooLongAudio = Buffer.alloc(16000 * 2 * 200).toString('base64')
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/chat/completions', {
+							method: 'POST',
+							body: JSON.stringify({
+								model: 'audio-chat/default',
+								messages: [
+									{
+										role: 'user',
+										content: [{ type: 'input_audio', input_audio: { data: tooLongAudio } }],
+									},
+								],
+							}),
+						}),
+					)
+				).status,
+			).toBe(400)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/v1/chat/completions', {
+							method: 'POST',
+							body: JSON.stringify({
+								model: 'audio-chat/default',
+								stream: true,
+								messages: [
+									{
+										role: 'user',
+										content: [{ type: 'input_audio', input_audio: { data: tooLongAudio } }],
+									},
+								],
+							}),
+						}),
+					)
+				).status,
+			).toBe(400)
+
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/api/runtimes/mock-thinker-rt/smoke', { method: 'POST' }),
+					)
+				).status,
+			).toBe(200)
+			expect(
+				(
+					await app.handleRequest(
+						new Request('http://127.0.0.1/api/runtimes/mock-tts-fast-rt/smoke', { method: 'POST' }),
+					)
+				).status,
+			).toBe(200)
+
 			// Voices upload + Range audio + auto-transcribe + patch + delete
 			const vForm = new FormData()
 			vForm.append('id', 'test-voice')

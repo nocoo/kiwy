@@ -22,6 +22,8 @@ export function formatTaskLabel(task: ModelTask | 'job_tts'): string {
 			return 'Diarization'
 		case 'audio_decision':
 			return 'Audio Decision'
+		case 'audio_chat':
+			return 'Audio Chat'
 	}
 }
 
@@ -81,6 +83,7 @@ const DRIVER_LABELS: Record<DriverKind, string> = {
 	'mlx-audio-aligner': 'MLX-Audio Aligner',
 	'mlx-audio-jev': 'MLX-Audio Jev',
 	'mlx-audio-diarizer': 'MLX-Audio Diarizer',
+	'mlx-fish-thinker': 'MLX Fish Thinker',
 	'fish-drama': 'Fish Drama',
 	'mlx-audio-tts': 'MLX-Audio TTS',
 	mock: 'Mock',

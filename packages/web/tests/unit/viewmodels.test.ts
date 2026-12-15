@@ -345,6 +345,46 @@ describe('Web MVVM zero-DOM ViewModels', () => {
 		expect(
 			summarizeCapabilities({
 				...sampleAlignment,
+				id: 'realtime1-mini-thinker-4bit',
+				task: 'audio_chat',
+				capabilities: {
+					task: 'audio_chat',
+					streaming: true,
+					thinking: true,
+					toolCalling: true,
+					multiTurnAudio: true,
+					maxAudioDurationSec: 180,
+					languages: ['en', 'zh'],
+				},
+			}),
+		).toEqual([
+			{ label: 'Streaming', tone: 'success' },
+			{ label: 'Thinking', tone: 'info' },
+			{ label: 'Tool Calling', tone: 'success' },
+			{ label: 'Max 180s', tone: 'neutral' },
+		])
+		expect(
+			summarizeCapabilities({
+				...sampleAlignment,
+				id: 'realtime1-mini-thinker-sync',
+				task: 'audio_chat',
+				capabilities: {
+					task: 'audio_chat',
+					streaming: false,
+					thinking: false,
+					toolCalling: false,
+					multiTurnAudio: false,
+					maxAudioDurationSec: 60,
+					languages: ['en'],
+				},
+			}),
+		).toEqual([
+			{ label: 'Sync Only', tone: 'neutral' },
+			{ label: 'Max 60s', tone: 'neutral' },
+		])
+		expect(
+			summarizeCapabilities({
+				...sampleAlignment,
 				id: 'nemotron-3-diarization-8bit',
 				task: 'diarization',
 				capabilities: {

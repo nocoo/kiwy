@@ -9,6 +9,7 @@ import {
 	MlxAudioJevDriver,
 	MlxAudioSttDriver,
 	MlxAudioTtsDriver,
+	MlxFishThinkerDriver,
 	MlxWhisperDriver,
 } from '../../src/drivers/http-drivers.ts'
 import { DriverRegistry } from '../../src/drivers/registry.ts'
@@ -21,6 +22,7 @@ import {
 	normalizeSttLanguage,
 	parseAlignmentUnits,
 	parseAudioDecisionQueries,
+	parseChatMessages,
 } from '../../src/drivers/types.ts'
 import { resolveKiwyHome } from '../../src/home.ts'
 import {
@@ -654,6 +656,148 @@ describe('Drivers, capability helpers, and host memory parsers', () => {
 				},
 			),
 		).rejects.toThrow('Worker diarization failed (500)')
+
+		// Thinker audio_chat driver & message validator
+		expect(parseChatMessages([{ role: 'user', content: 'hi' }]).length).toBe(1)
+		expect(parseChatMessages([{ role: 'assistant', content: null }]).length).toBe(1)
+		expect(() => parseChatMessages([])).toThrow('messages must be a non-empty array')
+		expect(() => parseChatMessages(['bad'])).toThrow('messages[0] must be an object')
+		expect(() => parseChatMessages([{}])).toThrow('messages[0].role is required')
+		expect(() => parseChatMessages([{ role: 'user', content: 123 }])).toThrow(
+			'messages[0].content must be a string, array, or null',
+		)
+
+		const sampleThinkerRuntime: RuntimeRow = {
+			...sampleRuntime,
+			id: 'mlx-fish-thinker',
+			driver: 'mlx-fish-thinker',
+			kind: 'audio_chat',
+			venvRelPath: 'mlx-fish-thinker',
+			port: 18188,
+		}
+		const sampleThinkerModel: ModelRow = {
+			...sampleSttModel,
+			id: 'realtime1-mini-thinker-4bit',
+			task: 'audio_chat',
+			family: 'Fish Realtime',
+			vendor: 'fish',
+			runtimeId: 'mlx-fish-thinker',
+			upstreamModelRef: 'realtime1-mini-thinker-4bit',
+			capabilities: {
+				task: 'audio_chat',
+				streaming: true,
+				thinking: true,
+				toolCalling: true,
+				multiTurnAudio: true,
+				maxAudioDurationSec: 180,
+				languages: ['en', 'zh'],
+			},
+		}
+		const thinkerDriver = new MlxFishThinkerDriver(async (url, init) => {
+			if (String(url).endsWith('/internal/unload')) return new Response(null, { status: 204 })
+			const body = JSON.parse(String(init?.body ?? '{}')) as { stream?: boolean }
+			if (body.stream) {
+				return new Response('data: [DONE]\n\n', {
+					status: 200,
+					headers: { 'Content-Type': 'text/event-stream' },
+				})
+			}
+			return new Response(
+				JSON.stringify({
+					id: 'chatcmpl-1',
+					object: 'chat.completion',
+					created: 1,
+					model: 'upstream',
+					choices: [
+						{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' },
+					],
+					kiwy: { audioDurationSec: 1.2, ttftMs: 10, decodeMs: 22 },
+				}),
+				{ status: 200, headers: { 'X-Decode-Ms': '22.0' } },
+			)
+		})
+		expect(
+			thinkerDriver.buildLaunchSpec({
+				paths,
+				repoRoot,
+				runtime: sampleThinkerRuntime,
+				primaryModel: sampleThinkerModel,
+				weightAbsDir: '/tmp/thinker',
+			}).env.HF_HUB_OFFLINE,
+		).toBe('1')
+		const chatRes = await thinkerDriver.chat(
+			{
+				messages: [{ role: 'user', content: 'hello' }],
+				tools: [{ type: 'function', function: { name: 'ping' } }],
+				temperature: 0.5,
+				topP: 0.9,
+				topK: 20,
+				maxTokens: 64,
+				enableThinking: false,
+				stream: false,
+			},
+			{
+				runtime: sampleThinkerRuntime,
+				model: sampleThinkerModel,
+				weightAbsDir: '/tmp/thinker',
+				baseUrl: 'http://127.0.0.1:18188',
+			},
+		)
+		expect(chatRes.response.model).toBe('realtime1-mini-thinker-4bit')
+		expect(chatRes.decodeMs).toBe(22.0)
+		expect(chatRes.audioDurationSec).toBe(1.2)
+		const streamRes = await thinkerDriver.chatStream(
+			{
+				messages: [{ role: 'user', content: 'hello' }],
+				stream: true,
+			},
+			{
+				runtime: sampleThinkerRuntime,
+				model: sampleThinkerModel,
+				weightAbsDir: '/tmp/thinker',
+				baseUrl: 'http://127.0.0.1:18188',
+			},
+		)
+		expect(await streamRes.text()).toContain('[DONE]')
+		await thinkerDriver.unload({
+			runtime: sampleThinkerRuntime,
+			model: sampleThinkerModel,
+			weightAbsDir: '/tmp/thinker',
+			baseUrl: 'http://127.0.0.1:18188',
+		})
+		const thinkerErrDriver = new MlxFishThinkerDriver(
+			async () =>
+				new Response(JSON.stringify({ error: { code: 'audio_too_long', message: 'too long' } }), {
+					status: 400,
+				}),
+		)
+		await expect(
+			thinkerErrDriver.chat(
+				{ messages: [{ role: 'user', content: 'hi' }], stream: false },
+				{
+					runtime: sampleThinkerRuntime,
+					model: sampleThinkerModel,
+					weightAbsDir: '/tmp/thinker',
+					baseUrl: 'http://127.0.0.1:18188',
+				},
+			),
+		).rejects.toThrow(WorkerHttpError)
+		await expect(
+			thinkerErrDriver.chatStream(
+				{ messages: [{ role: 'user', content: 'hi' }], stream: true },
+				{
+					runtime: sampleThinkerRuntime,
+					model: sampleThinkerModel,
+					weightAbsDir: '/tmp/thinker',
+					baseUrl: 'http://127.0.0.1:18188',
+				},
+			),
+		).rejects.toThrow(WorkerHttpError)
+		expect(new DriverRegistry().resolve('mlx-fish-thinker').kind).toBe('mlx-fish-thinker')
+		expect(findCatalogSpecByAssetId('mlx-fish-audio-s2-pro-8bit')?.modelId).toBe('fish-s2-pro')
+		expect(findCatalogSpecByAssetId('mlx-realtime1-mini-thinker-4bit')?.modelId).toBe(
+			'realtime1-mini-thinker-4bit',
+		)
 	})
 
 	test('parses macOS vm_stat and sysctl swap usage cleanly', () => {

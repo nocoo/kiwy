@@ -1,10 +1,11 @@
 [project]
 name = "kiwy-worker-mlx-audio-tts"
 version = "0.1.0"
-description = "Standardized Kiwy lightweight MLX-Audio TTS worker (Kokoro, Qwen3-TTS, etc.)"
+description = "Standardized Kiwy lightweight MLX-Audio TTS worker (Fish S2 Pro, Kokoro, Qwen3-TTS)"
 requires-python = ">=3.11"
 dependencies = [
-    "mlx-audio>=0.2.0",
+    "mlx-audio==0.6.3",
+    "numpy>=2.0",
     "fastapi>=0.115.0",
     "uvicorn>=0.32.0",
 ]

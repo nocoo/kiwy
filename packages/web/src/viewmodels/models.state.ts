@@ -3,7 +3,7 @@ import { type PublicModel, type RuntimeStatus, type WeightStatus, isColdModel } 
 export type SemanticTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger'
 
 export interface ModelFilterState {
-	task: 'all' | 'stt' | 'tts' | 'alignment' | 'diarization' | 'audio_decision'
+	task: 'all' | 'stt' | 'tts' | 'alignment' | 'diarization' | 'audio_decision' | 'audio_chat'
 	query: string
 	coldOnly: boolean
 	sortBy: 'size' | 'calls' | 'name'
@@ -89,6 +89,17 @@ export function summarizeCapabilities(model: PublicModel): CapabilityBadge[] {
 		if (caps.supportsOverlap) {
 			tags.push({ label: 'Overlap', tone: 'neutral' })
 		}
+		return tags
+	}
+	if (caps.task === 'audio_chat') {
+		const tags: CapabilityBadge[] = [
+			caps.streaming
+				? { label: 'Streaming', tone: 'success' }
+				: { label: 'Sync Only', tone: 'neutral' },
+		]
+		if (caps.thinking) tags.push({ label: 'Thinking', tone: 'info' })
+		if (caps.toolCalling) tags.push({ label: 'Tool Calling', tone: 'success' })
+		tags.push({ label: `Max ${caps.maxAudioDurationSec}s`, tone: 'neutral' })
 		return tags
 	}
 	const tags: CapabilityBadge[] = [

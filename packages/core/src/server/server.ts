@@ -24,6 +24,7 @@ import { KiwyDatabase, type ModelRow, toPublicWeightAsset } from '../db/database
 import { DriverRegistry } from '../drivers/registry.ts'
 import {
 	type NormalizedAlignmentResult,
+	type NormalizedAudioChatResult,
 	type NormalizedAudioDecisionResult,
 	type NormalizedDiarizationResult,
 	type NormalizedSttResult,
@@ -34,6 +35,7 @@ import {
 	formatVtt,
 	parseAlignmentUnits,
 	parseAudioDecisionQueries,
+	parseChatMessages,
 } from '../drivers/types.ts'
 import { type KiwyHomePaths, ensureKiwyHome, getForbiddenHostRoots } from '../home.ts'
 import { JobManager } from '../jobs/job-manager.ts'
@@ -364,6 +366,41 @@ export class KiwyApp {
 			}
 		}
 
+		if (model.task === 'audio_chat') {
+			const wav = createSyntheticWav({ durationMs: 600, sampleRate: 16000 })
+			const audioB64 = Buffer.from(wav).toString('base64')
+			const { result } = await this.runtimes.executeOnModel(model, async (ctx, driver) => {
+				if (!driver.chat) throw new Error('Driver does not support audio chat')
+				return driver.chat(
+					{
+						messages: [
+							{ role: 'system', content: 'You are a concise voice assistant.' },
+							{
+								role: 'user',
+								content: [
+									{ type: 'input_audio', input_audio: { data: audioB64, format: 'wav' } },
+									{ type: 'text', text: 'Reply with OK.' },
+								],
+							},
+						],
+						temperature: 0,
+						maxTokens: 16,
+						enableThinking: false,
+						stream: false,
+					},
+					ctx,
+				)
+			})
+			const content = result.response.choices[0]?.message.content ?? ''
+			return {
+				modelId: model.id,
+				task: model.task,
+				ok: content.trim().length > 0,
+				decodeMs: result.decodeMs,
+				detail: content.trim().slice(0, 80) || '(empty reply)',
+			}
+		}
+
 		const voices = this.voices.listVoices()
 		const firstVoice = voices[0]
 		const voiceData = firstVoice ? this.voices.getVerifiedAudio(firstVoice.id) : null
@@ -461,6 +498,10 @@ export class KiwyApp {
 
 			if (method === 'POST' && pathname === '/v1/audio/diarization') {
 				return await this.handleAudioDiarization(req)
+			}
+
+			if (method === 'POST' && pathname === '/v1/chat/completions') {
+				return await this.handleChatCompletions(req)
 			}
 
 			if (pathname === '/v1/audio/diarization/realtime') {
@@ -1757,6 +1798,233 @@ export class KiwyApp {
 			segments: diarResult.segments,
 		}
 		return this.jsonResponse(payload, 200, headers)
+	}
+
+	private async handleChatCompletions(req: Request): Promise<Response> {
+		const requestId = `req-${randomUUID().slice(0, 12)}`
+		const startedAt = performance.now()
+		const caller = resolveCaller(req)
+
+		let body: Record<string, unknown>
+		try {
+			const parsed = await req.json()
+			if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+				return this.errorResponse(400, 'invalid_request', 'Request body must be a JSON object')
+			}
+			body = parsed as Record<string, unknown>
+		} catch {
+			return this.errorResponse(400, 'invalid_json', 'Request body must be valid JSON')
+		}
+
+		const rawModel =
+			typeof body.model === 'string' && body.model.trim() ? body.model.trim() : 'audio-chat/default'
+		const resolved = this.db.resolveModelOrAlias(rawModel)
+		if (!resolved || !resolved.model.enabled) {
+			return this.errorResponse(404, 'model_not_found', `Audio chat model not found: ${rawModel}`)
+		}
+		if (resolved.model.task !== 'audio_chat') {
+			return this.errorResponse(
+				400,
+				'invalid_model_task',
+				`Model '${resolved.model.id}' is a '${resolved.model.task}' model and cannot be used for /v1/chat/completions.`,
+			)
+		}
+
+		const messages = parseChatMessages(body.messages)
+		const stream = Boolean(body.stream)
+		const chatKwargs =
+			body.chat_template_kwargs && typeof body.chat_template_kwargs === 'object'
+				? (body.chat_template_kwargs as Record<string, unknown>)
+				: undefined
+		const enableThinking =
+			typeof chatKwargs?.enable_thinking === 'boolean'
+				? chatKwargs.enable_thinking
+				: typeof body.enable_thinking === 'boolean'
+					? body.enable_thinking
+					: undefined
+
+		const chatReq = {
+			messages,
+			tools: Array.isArray(body.tools) ? body.tools : undefined,
+			temperature: typeof body.temperature === 'number' ? body.temperature : undefined,
+			topP: typeof body.top_p === 'number' ? body.top_p : undefined,
+			topK: typeof body.top_k === 'number' ? body.top_k : undefined,
+			maxTokens: typeof body.max_tokens === 'number' ? body.max_tokens : undefined,
+			enableThinking,
+			stream,
+		}
+
+		const { model, aliasUsed } = resolved
+		if (stream) {
+			let upstream: Response
+			let queueMs = 0
+			try {
+				const exec = await this.runtimes.executeOnModel(model, async (ctx, driver) => {
+					if (!driver.chatStream) {
+						throw new Error(`Driver ${driver.kind} does not support streaming audio chat`)
+					}
+					return driver.chatStream(chatReq, ctx)
+				})
+				upstream = exec.result
+				queueMs = exec.queueMs
+			} catch (error) {
+				const totalMs = performance.now() - startedAt
+				const msg = error instanceof Error ? error.message : String(error)
+				const httpStatus =
+					error instanceof WorkerHttpError
+						? error.httpStatus
+						: error instanceof MemoryBudgetError
+							? 503
+							: 500
+				this.db.recordUsageEvent({
+					id: randomUUID(),
+					requestId,
+					task: 'audio_chat',
+					modelId: model.id,
+					aliasUsed,
+					runtimeId: model.runtimeId,
+					caller,
+					voiceId: null,
+					status: 'error',
+					httpStatus,
+					audioDurationMs: null,
+					inputChars: null,
+					outputChars: null,
+					outputBytes: null,
+					queueMs: Number(queueMs.toFixed(2)),
+					decodeMs: null,
+					totalMs: Number(totalMs.toFixed(2)),
+					rtfx: null,
+					warnings: [],
+					errorMessage: this.sanitizeMessage(msg),
+					createdAt: new Date().toISOString(),
+				})
+				throw error
+			}
+
+			const totalMs = performance.now() - startedAt
+			this.db.recordUsageEvent({
+				id: randomUUID(),
+				requestId,
+				task: 'audio_chat',
+				modelId: model.id,
+				aliasUsed,
+				runtimeId: model.runtimeId,
+				caller,
+				voiceId: null,
+				status: 'ok',
+				httpStatus: 200,
+				audioDurationMs: null,
+				inputChars: null,
+				outputChars: null,
+				outputBytes: null,
+				queueMs: Number(queueMs.toFixed(2)),
+				decodeMs: null,
+				totalMs: Number(totalMs.toFixed(2)),
+				rtfx: null,
+				warnings: [],
+				errorMessage: null,
+				createdAt: new Date().toISOString(),
+			})
+
+			return new Response(upstream.body, {
+				status: 200,
+				headers: {
+					'Content-Type': 'text/event-stream; charset=utf-8',
+					'Cache-Control': 'no-cache',
+					'X-Kiwy-Queue-Ms': queueMs.toFixed(2),
+					'X-Kiwy-Model': model.id,
+					'X-Kiwy-Runtime': model.runtimeId,
+					'X-Kiwy-Request-Id': requestId,
+				},
+			})
+		}
+
+		let chatResult: NormalizedAudioChatResult
+		let queueMs = 0
+		try {
+			const exec = await this.runtimes.executeOnModel(model, async (ctx, driver) => {
+				if (!driver.chat) {
+					throw new Error(`Driver ${driver.kind} does not support audio chat`)
+				}
+				return driver.chat(chatReq, ctx)
+			})
+			chatResult = exec.result
+			queueMs = exec.queueMs
+		} catch (error) {
+			const totalMs = performance.now() - startedAt
+			const msg = error instanceof Error ? error.message : String(error)
+			const httpStatus =
+				error instanceof WorkerHttpError
+					? error.httpStatus
+					: error instanceof MemoryBudgetError
+						? 503
+						: 500
+			this.db.recordUsageEvent({
+				id: randomUUID(),
+				requestId,
+				task: 'audio_chat',
+				modelId: model.id,
+				aliasUsed,
+				runtimeId: model.runtimeId,
+				caller,
+				voiceId: null,
+				status: 'error',
+				httpStatus,
+				audioDurationMs: null,
+				inputChars: null,
+				outputChars: null,
+				outputBytes: null,
+				queueMs: Number(queueMs.toFixed(2)),
+				decodeMs: null,
+				totalMs: Number(totalMs.toFixed(2)),
+				rtfx: null,
+				warnings: [],
+				errorMessage: this.sanitizeMessage(msg),
+				createdAt: new Date().toISOString(),
+			})
+			throw error
+		}
+
+		const totalMs = performance.now() - startedAt
+		const audioDurationMs =
+			chatResult.audioDurationSec > 0 ? Math.round(chatResult.audioDurationSec * 1000) : null
+		const outputContent = chatResult.response.choices[0]?.message.content ?? ''
+		this.db.recordUsageEvent({
+			id: randomUUID(),
+			requestId,
+			task: 'audio_chat',
+			modelId: model.id,
+			aliasUsed,
+			runtimeId: model.runtimeId,
+			caller,
+			voiceId: null,
+			status: 'ok',
+			httpStatus: 200,
+			audioDurationMs,
+			inputChars: null,
+			outputChars: outputContent.length,
+			outputBytes: null,
+			queueMs: Number(queueMs.toFixed(2)),
+			decodeMs: Number(chatResult.decodeMs.toFixed(2)),
+			totalMs: Number(totalMs.toFixed(2)),
+			rtfx: null,
+			warnings: chatResult.warnings,
+			errorMessage: null,
+			createdAt: new Date().toISOString(),
+		})
+
+		const headers: Record<string, string> = {
+			'X-Decode-Ms': chatResult.decodeMs.toFixed(2),
+			'X-Kiwy-Queue-Ms': queueMs.toFixed(2),
+			'X-Kiwy-Model': model.id,
+			'X-Kiwy-Runtime': model.runtimeId,
+			'X-Kiwy-Request-Id': requestId,
+		}
+		if (chatResult.warnings.length > 0) {
+			headers['X-Kiwy-Warnings'] = chatResult.warnings.join(',')
+		}
+		return this.jsonResponse(chatResult.response, 200, headers)
 	}
 
 	private validateDiarizationStreamRequest(
