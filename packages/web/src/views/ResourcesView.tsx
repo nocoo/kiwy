@@ -401,31 +401,33 @@ export function ResourcesView({
 										))}
 									</div>
 								</div>
-								<div className="min-h-44 flex-1 overflow-y-auto rounded-basalt-md border border-basalt-border/60 bg-basalt-background/70 p-2.5 font-mono text-[11px] leading-relaxed">
-									{inspectedRow.runtime.recentLogs.length === 0 ? (
-										<span className="text-basalt-muted-foreground">
-											No recent log output for {inspectedRow.runtime.runtimeId}.
-										</span>
-									) : (
-										inspectedRow.runtime.recentLogs.map((log, i) => (
-											<div key={`${log.ts}-${i}`} className="flex gap-2">
-												<span className="shrink-0 text-basalt-muted-foreground tabular-nums">
-													{formatTimeHms(log.ts)}
-												</span>
-												<span
-													className={
-														log.stream === 'stderr'
-															? 'text-basalt-danger'
-															: log.stream === 'system'
-																? 'text-basalt-info'
-																: 'text-basalt-foreground'
-													}
-												>
-													{log.line}
-												</span>
-											</div>
-										))
-									)}
+								<div className="relative h-56 xl:h-auto xl:min-h-44 xl:flex-1">
+									<div className="h-full overflow-y-auto rounded-basalt-md border border-basalt-border/60 bg-basalt-background/70 p-2.5 font-mono text-[11px] leading-relaxed xl:absolute xl:inset-0">
+										{inspectedRow.runtime.recentLogs.length === 0 ? (
+											<span className="text-basalt-muted-foreground">
+												No recent log output for {inspectedRow.runtime.runtimeId}.
+											</span>
+										) : (
+											inspectedRow.runtime.recentLogs.map((log, i) => (
+												<div key={`${log.ts}-${i}`} className="flex gap-2">
+													<span className="shrink-0 text-basalt-muted-foreground tabular-nums">
+														{formatTimeHms(log.ts)}
+													</span>
+													<span
+														className={
+															log.stream === 'stderr'
+																? 'text-basalt-danger'
+																: log.stream === 'system'
+																	? 'text-basalt-info'
+																	: 'text-basalt-foreground'
+														}
+													>
+														{log.line}
+													</span>
+												</div>
+											))
+										)}
+									</div>
 								</div>
 							</div>
 						)}
