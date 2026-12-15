@@ -14,10 +14,12 @@ import {
 } from '../../src/viewmodels/activity.state.ts'
 import {
 	buildUpgradeAgentPrompt,
+	defaultSortDirection,
 	filterAndSortModels,
 	hasWeightUpdate,
 	runtimeStatusTone,
 	summarizeCapabilities,
+	toggleModelSort,
 	weightStatusTone,
 } from '../../src/viewmodels/models.state.ts'
 import {
@@ -240,10 +242,47 @@ describe('Web MVVM zero-DOM ViewModels', () => {
 
 	test('filters/sorts models, summarizes capabilities, and maps tones', () => {
 		const nowMs = Date.parse('2026-12-13T12:00:00.000Z')
+		const smallStt: PublicModel = {
+			...sampleStt,
+			id: 'whisper-small-mlx',
+			displayName: 'Whisper Small',
+			sizeBytes: 459_000_000,
+		}
+		expect(
+			filterAndSortModels(
+				[sampleTts, smallStt, sampleStt],
+				{ task: 'all', query: '', coldOnly: false, sortBy: 'type', sortDir: 'asc' },
+				nowMs,
+			).map((m) => m.id),
+		).toEqual(['whisper-large-v3-turbo', 'whisper-small-mlx', 'fish-drama-3'])
+
 		expect(
 			filterAndSortModels(
 				[sampleStt, sampleTts],
-				{ task: 'all', query: '', coldOnly: false, sortBy: 'size' },
+				{ task: 'all', query: '', coldOnly: false, sortBy: 'type', sortDir: 'desc' },
+				nowMs,
+			).map((m) => m.id),
+		).toEqual(['fish-drama-3', 'whisper-large-v3-turbo'])
+
+		expect(defaultSortDirection('type')).toBe('asc')
+		expect(defaultSortDirection('size')).toBe('desc')
+		expect(toggleModelSort({ sortBy: 'type', sortDir: 'asc' }, 'type')).toEqual({
+			sortBy: 'type',
+			sortDir: 'desc',
+		})
+		expect(toggleModelSort({ sortBy: 'type', sortDir: 'desc' }, 'type')).toEqual({
+			sortBy: 'type',
+			sortDir: 'asc',
+		})
+		expect(toggleModelSort({ sortBy: 'type', sortDir: 'asc' }, 'size')).toEqual({
+			sortBy: 'size',
+			sortDir: 'desc',
+		})
+
+		expect(
+			filterAndSortModels(
+				[sampleStt, sampleTts],
+				{ task: 'all', query: '', coldOnly: false, sortBy: 'size', sortDir: 'desc' },
 				nowMs,
 			).map((m) => m.id),
 		).toEqual(['fish-drama-3', 'whisper-large-v3-turbo'])
@@ -251,7 +290,7 @@ describe('Web MVVM zero-DOM ViewModels', () => {
 		expect(
 			filterAndSortModels(
 				[sampleStt, sampleTts],
-				{ task: 'all', query: '', coldOnly: false, sortBy: 'calls' },
+				{ task: 'all', query: '', coldOnly: false, sortBy: 'calls', sortDir: 'desc' },
 				nowMs,
 			).map((m) => m.id),
 		).toEqual(['whisper-large-v3-turbo', 'fish-drama-3'])
@@ -259,7 +298,7 @@ describe('Web MVVM zero-DOM ViewModels', () => {
 		expect(
 			filterAndSortModels(
 				[sampleStt, sampleTts],
-				{ task: 'tts', query: 'drama', coldOnly: true, sortBy: 'name' },
+				{ task: 'tts', query: 'drama', coldOnly: true, sortBy: 'name', sortDir: 'asc' },
 				nowMs,
 			).map((m) => m.id),
 		).toEqual(['fish-drama-3'])
@@ -267,7 +306,7 @@ describe('Web MVVM zero-DOM ViewModels', () => {
 		expect(
 			filterAndSortModels(
 				[sampleStt, sampleTts, sampleAlignment],
-				{ task: 'alignment', query: 'aligner', coldOnly: false, sortBy: 'name' },
+				{ task: 'alignment', query: 'aligner', coldOnly: false, sortBy: 'name', sortDir: 'asc' },
 				nowMs,
 			).map((m) => m.id),
 		).toEqual(['qwen3-forced-aligner-0.6b'])

@@ -35,6 +35,7 @@ import {
 	TableHead,
 	TableHeader,
 	TableRow,
+	TableSortableHeader,
 } from '@nocoo/basalt/components/table'
 import { Textarea } from '@nocoo/basalt/components/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@nocoo/basalt/components/tooltip'
@@ -64,10 +65,13 @@ import {
 } from '../viewmodels/badge-format.state.ts'
 import {
 	type ModelFilterState,
+	type ModelSortKey,
 	buildUpgradeAgentPrompt,
+	defaultSortDirection,
 	filterAndSortModels,
 	hasWeightUpdate,
 	summarizeCapabilities,
+	toggleModelSort,
 } from '../viewmodels/models.state.ts'
 
 function IconAction({
@@ -133,7 +137,8 @@ export function ModelsView({
 		task: 'all',
 		query: '',
 		coldOnly: false,
-		sortBy: 'size',
+		sortBy: 'type',
+		sortDir: 'asc',
 	})
 	const [deleteTarget, setDeleteTarget] = useState<DeletePreviewResponse | null>(null)
 	const [upgradeTarget, setUpgradeTarget] = useState<PublicModel | null>(null)
@@ -143,6 +148,10 @@ export function ModelsView({
 	const [newAliasTarget, setNewAliasTarget] = useState('')
 
 	const visibleModels = filterAndSortModels(models, filter)
+
+	const handleHeaderSort = (key: ModelSortKey) => {
+		setFilter((prev) => ({ ...prev, ...toggleModelSort(prev, key) }))
+	}
 
 	const openUpgrade = (model: PublicModel) => {
 		setUpgradeTarget(model)
@@ -209,14 +218,20 @@ export function ModelsView({
 						/>
 						<Select
 							value={filter.sortBy}
-							onValueChange={(v) =>
-								setFilter((prev) => ({ ...prev, sortBy: v as ModelFilterState['sortBy'] }))
-							}
+							onValueChange={(v) => {
+								const nextKey = v as ModelSortKey
+								setFilter((prev) => ({
+									...prev,
+									sortBy: nextKey,
+									sortDir: defaultSortDirection(nextKey),
+								}))
+							}}
 						>
-							<SelectTrigger className="w-44" aria-label="Sort models">
+							<SelectTrigger className="w-48" aria-label="Sort models">
 								<SelectValue />
 							</SelectTrigger>
 							<SelectContent>
+								<SelectItem value="type">Sort · Type &amp; Weight</SelectItem>
 								<SelectItem value="size">Sort · Disk Size</SelectItem>
 								<SelectItem value="calls">Sort · 30-Day Calls</SelectItem>
 								<SelectItem value="name">Sort · Name</SelectItem>
@@ -242,10 +257,38 @@ export function ModelsView({
 						<Table density="compact">
 							<TableHeader>
 								<TableRow>
-									<TableHead className="w-24">Type</TableHead>
-									<TableHead>Model</TableHead>
-									<TableHead>Weight</TableHead>
-									<TableHead>Runtime</TableHead>
+									<TableHead className="w-28">
+										<TableSortableHeader
+											sorted={filter.sortBy === 'type' ? filter.sortDir : undefined}
+											onClick={() => handleHeaderSort('type')}
+										>
+											Type
+										</TableSortableHeader>
+									</TableHead>
+									<TableHead>
+										<TableSortableHeader
+											sorted={filter.sortBy === 'name' ? filter.sortDir : undefined}
+											onClick={() => handleHeaderSort('name')}
+										>
+											Model
+										</TableSortableHeader>
+									</TableHead>
+									<TableHead>
+										<TableSortableHeader
+											sorted={filter.sortBy === 'size' ? filter.sortDir : undefined}
+											onClick={() => handleHeaderSort('size')}
+										>
+											Weight
+										</TableSortableHeader>
+									</TableHead>
+									<TableHead>
+										<TableSortableHeader
+											sorted={filter.sortBy === 'calls' ? filter.sortDir : undefined}
+											onClick={() => handleHeaderSort('calls')}
+										>
+											Runtime
+										</TableSortableHeader>
+									</TableHead>
 									<TableHead textAlign="end">Actions</TableHead>
 								</TableRow>
 							</TableHeader>

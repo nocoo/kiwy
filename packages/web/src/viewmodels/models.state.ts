@@ -1,12 +1,38 @@
 import { type PublicModel, type RuntimeStatus, type WeightStatus, isColdModel } from '@kiwy/shared'
 
 export type SemanticTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger'
+export type ModelSortKey = 'type' | 'name' | 'size' | 'calls'
+export type SortDirection = 'asc' | 'desc'
 
 export interface ModelFilterState {
 	task: 'all' | 'stt' | 'tts' | 'alignment' | 'diarization' | 'audio_decision' | 'audio_chat'
 	query: string
 	coldOnly: boolean
-	sortBy: 'size' | 'calls' | 'name'
+	sortBy: ModelSortKey
+	sortDir: SortDirection
+}
+
+const TASK_SORT_ORDER: Record<PublicModel['task'], number> = {
+	stt: 0,
+	tts: 1,
+	alignment: 2,
+	diarization: 3,
+	audio_decision: 4,
+	audio_chat: 5,
+}
+
+export function defaultSortDirection(key: ModelSortKey): SortDirection {
+	return key === 'size' || key === 'calls' ? 'desc' : 'asc'
+}
+
+export function toggleModelSort(
+	current: Pick<ModelFilterState, 'sortBy' | 'sortDir'>,
+	key: ModelSortKey,
+): { sortBy: ModelSortKey; sortDir: SortDirection } {
+	if (current.sortBy === key) {
+		return { sortBy: key, sortDir: current.sortDir === 'asc' ? 'desc' : 'asc' }
+	}
+	return { sortBy: key, sortDir: defaultSortDirection(key) }
 }
 
 export function filterAndSortModels(
@@ -26,14 +52,23 @@ export function filterAndSortModels(
 		return true
 	})
 
+	const dir = filter.sortDir === 'asc' ? 1 : -1
+
 	return [...filtered].sort((a, b) => {
+		if (filter.sortBy === 'type') {
+			const taskDiff = (TASK_SORT_ORDER[a.task] - TASK_SORT_ORDER[b.task]) * dir
+			return taskDiff || b.sizeBytes - a.sizeBytes || a.id.localeCompare(b.id)
+		}
 		if (filter.sortBy === 'calls') {
-			return b.usage.callsLast30Days - a.usage.callsLast30Days || a.id.localeCompare(b.id)
+			const callsDiff = (a.usage.callsLast30Days - b.usage.callsLast30Days) * dir
+			return callsDiff || b.sizeBytes - a.sizeBytes || a.id.localeCompare(b.id)
 		}
 		if (filter.sortBy === 'name') {
-			return a.displayName.localeCompare(b.displayName)
+			const nameDiff = a.displayName.localeCompare(b.displayName) * dir
+			return nameDiff || b.sizeBytes - a.sizeBytes || a.id.localeCompare(b.id)
 		}
-		return b.sizeBytes - a.sizeBytes || a.id.localeCompare(b.id)
+		const sizeDiff = (a.sizeBytes - b.sizeBytes) * dir
+		return sizeDiff || TASK_SORT_ORDER[a.task] - TASK_SORT_ORDER[b.task] || a.id.localeCompare(b.id)
 	})
 }
 
