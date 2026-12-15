@@ -139,25 +139,31 @@ async function callWorkerTts(
 	ctx: DriverCallContext,
 ): Promise<NormalizedTtsResult> {
 	const started = performance.now()
+	const payload: Record<string, unknown> = {
+		model: ctx.model.upstreamModelRef,
+		weight_dir: ctx.weightAbsDir,
+		input: req.input,
+		voice: req.voice,
+		reference_audio_path: req.referenceAudioAbsPath,
+		reference_text: req.referenceText,
+		speed: req.speed,
+		instructions: req.instructions,
+		seed: req.seed,
+	}
+	if (req.chunks && req.chunks.length > 0) {
+		payload.chunks = req.chunks
+	}
+	if (req.maxTokens !== undefined) {
+		payload.max_tokens = req.maxTokens
+	}
 	const res = await fetchFn(`${ctx.baseUrl}/v1/audio/speech`, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({
-			model: ctx.model.upstreamModelRef,
-			weight_dir: ctx.weightAbsDir,
-			input: req.input,
-			voice: req.voice,
-			reference_audio_path: req.referenceAudioAbsPath,
-			reference_text: req.referenceText,
-			speed: req.speed,
-			instructions: req.instructions,
-			seed: req.seed,
-		}),
+		body: JSON.stringify(payload),
 		signal: ctx.signal,
 	})
 	if (!res.ok) {
-		const detail = await res.text().catch(() => res.statusText)
-		throw new Error(`Worker TTS failed (${res.status}): ${detail}`)
+		await parseWorkerError(res, 'worker_tts_failed', 'Worker TTS')
 	}
 
 	const headerDecodeMs = Number(res.headers.get('X-Decode-Ms'))
@@ -165,6 +171,17 @@ async function callWorkerTts(
 		Number.isFinite(headerDecodeMs) && headerDecodeMs > 0
 			? headerDecodeMs
 			: performance.now() - started
+	const hitMaxHeader = res.headers.get('X-Hit-Max-Tokens')?.trim().toLowerCase()
+	const hitMaxTokens = hitMaxHeader === 'true' ? true : hitMaxHeader === 'false' ? false : undefined
+	const framesHeader = res.headers.get('X-Generated-Frames')
+	const parsedFrames = framesHeader !== null ? Number(framesHeader) : Number.NaN
+	const generatedFrames =
+		Number.isInteger(parsedFrames) && parsedFrames >= 0 ? parsedFrames : undefined
+	const warnings: string[] = []
+	if (hitMaxTokens === true) {
+		warnings.push('hit_max_tokens')
+	}
+
 	const audioBytes = new Uint8Array(await res.arrayBuffer())
 	const wavInfo = parseWavBuffer(audioBytes)
 
@@ -173,7 +190,9 @@ async function callWorkerTts(
 		sampleRate: wavInfo.sampleRate,
 		durationMs: wavInfo.durationMs,
 		decodeMs,
-		warnings: [],
+		warnings,
+		hitMaxTokens,
+		generatedFrames,
 	}
 }
 

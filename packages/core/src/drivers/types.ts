@@ -55,12 +55,14 @@ export interface NormalizedSttResult {
 
 export interface NormalizedTtsRequest {
 	input: string
+	chunks?: string[]
 	voice?: string
 	referenceAudioAbsPath?: string
 	referenceText?: string
 	speed: number
 	instructions?: string
 	seed?: number
+	maxTokens?: number
 	sampleRate?: number | null
 }
 
@@ -70,6 +72,8 @@ export interface NormalizedTtsResult {
 	durationMs: number
 	decodeMs: number
 	warnings: string[]
+	hitMaxTokens?: boolean
+	generatedFrames?: number
 }
 
 export interface NormalizedAlignmentRequest {
@@ -208,6 +212,10 @@ export function evaluateSttWarnings(
 		warnings.push('word_timestamps_unsupported')
 	}
 	return warnings
+}
+
+export function hasSpeakableText(text: string): boolean {
+	return /[\p{L}\p{N}]/u.test(text)
 }
 
 export function estimateTokenCount(text: string): number {

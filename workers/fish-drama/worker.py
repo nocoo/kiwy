@@ -6,12 +6,27 @@ import gc
 import io
 import struct
 import time
+import unicodedata
 import wave
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 NATIVE_SAMPLE_RATE = 44100
+DEFAULT_MAX_TOKENS = 1024
+
+
+def has_speakable_text(text: str) -> bool:
+    return any(unicodedata.category(ch)[0] in ("L", "N") for ch in text)
+
+
+def seed_mlx_random(seed: int) -> None:
+    try:
+        import mlx.core as mx  # type: ignore[import-not-found]
+
+        mx.random.seed(int(seed))
+    except Exception:
+        pass
 
 
 def encode_pcm16_wav(samples: Any, sample_rate: int = NATIVE_SAMPLE_RATE) -> bytes:
@@ -49,6 +64,14 @@ def clear_mlx_cache() -> None:
             mx.metal.clear_cache()
     except Exception:
         pass
+
+
+@dataclass
+class SynthesisResult:
+    wav_bytes: bytes
+    decode_ms: float
+    hit_max_tokens: bool
+    generated_frames: int
 
 
 @dataclass
@@ -93,9 +116,64 @@ class FishDramaState:
         }
 
 
-def build_generation_kwargs(payload: dict[str, Any]) -> dict[str, Any]:
+def validate_speech_payload(
+    payload: dict[str, Any],
+) -> tuple[str, list[str] | None, int | None, int | None]:
+    raw_chunks = payload.get("chunks")
+    explicit_chunks: list[str] | None = None
+
+    if raw_chunks is not None:
+        if (
+            not isinstance(raw_chunks, list)
+            or len(raw_chunks) == 0
+            or not all(isinstance(item, str) for item in raw_chunks)
+        ):
+            raise ValueError("chunks must be a non-empty list of strings")
+        trimmed_chunks: list[str] = []
+        for idx, item in enumerate(raw_chunks):
+            cleaned = item.strip()
+            if not has_speakable_text(cleaned):
+                raise ValueError(
+                    f"Chunk at index {idx} must contain at least one speakable character (letter or number)"
+                )
+            trimmed_chunks.append(cleaned)
+        explicit_chunks = trimmed_chunks
+        joined_text = "\n".join(trimmed_chunks)
+    else:
+        raw_input = payload.get("input")
+        if not isinstance(raw_input, str) or not raw_input.strip():
+            raise ValueError("input must be a non-empty string")
+        joined_text = raw_input.strip()
+        if not has_speakable_text(joined_text):
+            raise ValueError(
+                "input must contain at least one speakable character (letter or number)"
+            )
+
+    raw_seed = payload.get("seed")
+    seed: int | None = None
+    if raw_seed is not None:
+        if isinstance(raw_seed, bool) or not isinstance(raw_seed, int):
+            raise ValueError("seed must be an integer")
+        seed = int(raw_seed)
+
+    raw_max_tokens = payload.get("max_tokens")
+    max_tokens: int | None = None
+    if raw_max_tokens is not None:
+        if isinstance(raw_max_tokens, bool) or not isinstance(raw_max_tokens, int) or raw_max_tokens <= 0:
+            raise ValueError("max_tokens must be a positive integer")
+        max_tokens = int(raw_max_tokens)
+
+    return joined_text, explicit_chunks, seed, max_tokens
+
+
+def build_generation_kwargs(
+    payload: dict[str, Any],
+    *,
+    text_override: str | None = None,
+    max_tokens: int | None = None,
+) -> dict[str, Any]:
     kwargs: dict[str, Any] = {
-        "text": str(payload.get("input", "")).strip(),
+        "text": text_override if text_override is not None else str(payload.get("input", "")).strip(),
         "speed": float(payload.get("speed", 1.0)),
     }
     if payload.get("reference_audio_path"):
@@ -104,6 +182,8 @@ def build_generation_kwargs(payload: dict[str, Any]) -> dict[str, Any]:
         kwargs["ref_text"] = str(payload["reference_text"])
     if payload.get("instructions"):
         kwargs["instruct"] = str(payload["instructions"])
+    if max_tokens is not None:
+        kwargs["max_tokens"] = int(max_tokens)
     return kwargs
 
 
@@ -117,28 +197,66 @@ def _to_flat_list(audio: Any) -> list[float]:
     return [float(x) for x in raw]
 
 
+def _resolve_drama3_module(drama3_module: Any = None) -> Any:
+    if drama3_module is not None:
+        return drama3_module
+    from mlx_audio.tts.models.fish_drama3 import drama3  # type: ignore[import-not-found]
+
+    return drama3
+
+
 def synthesize_speech(
     state: FishDramaState,
     payload: dict[str, Any],
     *,
     loader_fn: Any = None,
-) -> tuple[bytes, float]:
+    seed_fn: Any = None,
+    drama3_module: Any = None,
+) -> SynthesisResult:
+    joined_text, explicit_chunks, seed, max_tokens = validate_speech_payload(payload)
     model = state.ensure_loaded(
         weight_dir=payload.get("weight_dir"),
         model_id=payload.get("model"),
         loader_fn=loader_fn,
     )
-    kwargs = build_generation_kwargs(payload)
+    if seed is not None:
+        (seed_fn or seed_mlx_random)(seed)
+
+    kwargs = build_generation_kwargs(payload, text_override=joined_text, max_tokens=max_tokens)
+    effective_max_tokens = max_tokens if max_tokens is not None else DEFAULT_MAX_TOKENS
+
     started = time.perf_counter()
-    chunks = list(model.generate(**kwargs))
+    if explicit_chunks is not None:
+        target_mod = _resolve_drama3_module(drama3_module)
+        original_split_text = target_mod.split_text
+
+        def _override_split_text(received_text: str, *args: Any, **kwargs_inner: Any) -> list[str]:
+            if received_text == joined_text:
+                return list(explicit_chunks)
+            return original_split_text(received_text, *args, **kwargs_inner)
+
+        target_mod.split_text = _override_split_text
+        try:
+            chunks = list(model.generate(**kwargs))
+        finally:
+            target_mod.split_text = original_split_text
+    else:
+        chunks = list(model.generate(**kwargs))
     decode_ms = (time.perf_counter() - started) * 1000.0
 
     sample_rate = NATIVE_SAMPLE_RATE
     audio_parts: list[Any] = []
+    total_frames = 0
+    hit_max_tokens = False
     for item in chunks:
         sr = getattr(item, "sample_rate", None)
         if isinstance(sr, int) and sr > 0:
             sample_rate = sr
+        token_count = getattr(item, "token_count", None)
+        if isinstance(token_count, int) and token_count >= 0:
+            total_frames += token_count
+            if token_count >= effective_max_tokens:
+                hit_max_tokens = True
         audio = getattr(item, "audio", item)
         audio_parts.append(audio)
 
@@ -153,7 +271,12 @@ def synthesize_speech(
             merged_list.extend(_to_flat_list(part))
         merged = merged_list
 
-    return encode_pcm16_wav(merged, sample_rate=sample_rate), decode_ms
+    return SynthesisResult(
+        wav_bytes=encode_pcm16_wav(merged, sample_rate=sample_rate),
+        decode_ms=decode_ms,
+        hit_max_tokens=hit_max_tokens,
+        generated_frames=total_frames,
+    )
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -167,7 +290,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 def create_app(state: FishDramaState) -> Any:
     from fastapi import FastAPI, Request
-    from fastapi.responses import Response
+    from fastapi.responses import JSONResponse, Response
 
     app = FastAPI(title="kiwy-fish-drama")
 
@@ -183,12 +306,22 @@ def create_app(state: FishDramaState) -> Any:
 
     async def speech(request: Request) -> Response:
         body = await request.json()
-        async with state.lock:
-            wav_bytes, decode_ms = await asyncio.to_thread(synthesize_speech, state, body)
+        try:
+            async with state.lock:
+                res = await asyncio.to_thread(synthesize_speech, state, body)
+        except ValueError as exc:
+            return JSONResponse(
+                status_code=400,
+                content={"error": {"code": "invalid_request", "message": str(exc)}},
+            )
         return Response(
-            content=wav_bytes,
+            content=res.wav_bytes,
             media_type="audio/wav",
-            headers={"X-Decode-Ms": f"{decode_ms:.2f}"},
+            headers={
+                "X-Decode-Ms": f"{res.decode_ms:.2f}",
+                "X-Hit-Max-Tokens": "true" if res.hit_max_tokens else "false",
+                "X-Generated-Frames": str(res.generated_frames),
+            },
         )
 
     speech.__annotations__ = {"request": Request, "return": Response}

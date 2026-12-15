@@ -100,22 +100,28 @@ curl -s http://127.0.0.1:37070/v1/models | jq '.data[] | {id, task: .kiwy.task, 
 
 **改造清单**：
 
-1. **短句试听 / 单段配音（≤160 tokens）→ 同步 `/v1/audio/speech`**：
+1. **短句试听 / 显式预切分多块合成 → 同步 `/v1/audio/speech`（推荐播客业务侧直接调用）**：
+   - **架构边界**：Kiwy 保持为纯中立推理网关，不负责中文语义切分、长句改写、静音裁剪、播客停顿编排或坏段重抽；这些业务逻辑留在 `fish-drama-podcast` 侧。
+   - **单句 / 预切分块数组 + `seed` + `max_tokens`**：
+     - `input`（`string`）与 `chunks`（`string[]`）**二选一互斥**；传 `chunks` 时，Fish Drama 3 跳过内部 `split_text` 二次盲切，按调用方给定的有序块列表直接生成，保留原生 `pinned + latest` 跨块音色一致性。
+     - 协议级防呆：`input` 或 `chunks` 任一元素在剔除空白与标点后必须包含至少一个可发音字符（Unicode Letter/Number `\p{L}|\p{N}`），否则返回 `400 invalid_request`，避免送入孤立标点触发复读参考音频。
+     - `seed`（可选整数）在推理前调用 `mx.random.seed(seed)`；`max_tokens`（可选正整数，默认 `1024` frames）控制单块帧上限；响应头透出 `X-Kiwy-Hit-Max-Tokens: true|false`、`X-Kiwy-Generated-Frames`（任一内部块顶满上限时 `X-Kiwy-Hit-Max-Tokens` 为 `true` 并附带 `X-Kiwy-Warnings: hit_max_tokens`）。
    ```bash
    curl -X POST http://127.0.0.1:37070/v1/audio/speech \
      -H "Content-Type: application/json" \
-     -H "X-Kiwy-Caller: his.fm" \
+     -H "X-Kiwy-Caller: fish-drama-podcast" \
      -d '{
        "model": "tts/default",
        "voice": "lizheng",
-       "input": "大家好，欢迎收听今天的节目。",
-       "response_format": "wav",
-       "speed": 1.0
+       "chunks": ["大家好，欢迎收听今天的节目。", "这一段由业务侧按语义预切分。"],
+       "seed": 42,
+       "max_tokens": 1024,
+       "response_format": "wav"
      }' \
-     --output sample.wav
+     --output segment.wav
    ```
    - Kiwy 默认**原样保留 `44100 Hz` 单声道 PCM16 WAV**（响应头带 `X-Audio-Sample-Rate: 44100`、`X-Audio-Duration-Ms`、`X-Decode-Ms`）。仅当显式传 `"response_format": "mp3"` 或 `"sample_rate": 24000` 时才触发 `ffmpeg` 转换。
-   - 若输入超过同步安全上限（160 tokens），Kiwy 返回 `400 input_too_long_for_sync`，提示改走异步长任务。
+   - 若单条 `input` 或 `chunks` 中任一块超过同步安全上限（160 tokens），Kiwy 返回 `400 input_too_long_for_sync`。
 2. **长播客批量合成（整期稿件）→ 异步 `/api/jobs/tts`（彻底修复断链质检）**：
    ```bash
    # 1) 提交长播客任务（自动按句分段、写 seg-NNN.wav 断点、拼合 master.wav、用本机 STT 自动质检）

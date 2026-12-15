@@ -102,7 +102,8 @@ export class MockRuntimeDriver implements RuntimeDriver {
 	): Promise<NormalizedTtsResult> {
 		const caps = ctx.model.capabilities as TtsCapabilities
 		const sampleRate = caps.nativeSampleRate || 44100
-		const durationMs = Math.min(8000, Math.max(300, req.input.trim().length * 55))
+		const textSource = req.chunks && req.chunks.length > 0 ? req.chunks.join(' ') : req.input
+		const durationMs = Math.min(8000, Math.max(300, textSource.trim().length * 55))
 		const freqHz = req.voice === 'lizheng' ? 220 : 330
 		const audioBytes = createSyntheticWav({
 			durationMs,
@@ -110,12 +111,17 @@ export class MockRuntimeDriver implements RuntimeDriver {
 			channels: 1,
 			freqHz,
 		})
+		const generatedFrames = Math.max(1, Math.round((durationMs * sampleRate) / 1000 / 2048))
+		const hitMaxTokens = req.maxTokens !== undefined && generatedFrames >= req.maxTokens
+		const warnings = hitMaxTokens ? ['hit_max_tokens'] : []
 		return {
 			audioBytes,
 			sampleRate,
 			durationMs,
 			decodeMs: 24.0,
-			warnings: [],
+			warnings,
+			hitMaxTokens,
+			generatedFrames,
 		}
 	}
 

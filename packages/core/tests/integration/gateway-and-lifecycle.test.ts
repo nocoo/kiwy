@@ -125,17 +125,53 @@ describe('L3 Integration: live Bun loopback server, OpenAI /v1/*, and zero path 
 				input: '欢迎收听本地高保真语音合成测试。',
 				voice: 'lizheng',
 				response_format: 'wav',
+				seed: 42,
+				max_tokens: 1024,
 			}),
 		})
 		expect(res.status).toBe(200)
 		expect(res.headers.get('Content-Type')).toBe('audio/wav')
 		expect(res.headers.get('X-Audio-Sample-Rate')).toBe('44100')
 		expect(res.headers.get('X-Kiwy-Model')).toBe('fish-drama-3')
+		expect(res.headers.get('X-Kiwy-Hit-Max-Tokens')).toBe('false')
+		expect(Number(res.headers.get('X-Kiwy-Generated-Frames'))).toBeGreaterThan(0)
 
 		const bytes = new Uint8Array(await res.arrayBuffer())
 		const parsed = parseWavBuffer(bytes)
 		expect(parsed.sampleRate).toBe(44100)
 		expect(parsed.durationMs).toBeGreaterThan(200)
+
+		// Explicit pre-chunked array + hit_max_tokens observation
+		const chunkRes = await fetch(`${running.baseUrl}/v1/audio/speech`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', 'X-Kiwy-Caller': 'fish-drama-podcast' },
+			body: JSON.stringify({
+				model: 'tts/default',
+				chunks: ['第一句显式预切分测试。', '第二句保持跨块音色连贯。'],
+				voice: 'lizheng',
+				seed: 99,
+				max_tokens: 1,
+			}),
+		})
+		expect(chunkRes.status).toBe(200)
+		expect(chunkRes.headers.get('X-Kiwy-Hit-Max-Tokens')).toBe('true')
+		expect(chunkRes.headers.get('X-Kiwy-Warnings')).toContain('hit_max_tokens')
+
+		// Protocol-level guards: punctuation-only input/chunk, mutual exclusion, invalid seed/max_tokens
+		for (const badBody of [
+			{ model: 'tts/default', input: '。！？…' },
+			{ model: 'tts/default', chunks: ['正常句子', '。'] },
+			{ model: 'tts/default', input: 'a', chunks: ['a'] },
+			{ model: 'tts/default', input: '正常句子', seed: 1.5 },
+			{ model: 'tts/default', input: '正常句子', max_tokens: 0 },
+		]) {
+			const badRes = await fetch(`${running.baseUrl}/v1/audio/speech`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(badBody),
+			})
+			expect(badRes.status).toBe(400)
+		}
 
 		// Exceeding maxSyncTokens (160) must return 400 input_too_long_for_sync
 		const tooLong = await fetch(`${running.baseUrl}/v1/audio/speech`, {

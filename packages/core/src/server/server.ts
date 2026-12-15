@@ -33,6 +33,7 @@ import {
 	estimateTokenCount,
 	formatSrt,
 	formatVtt,
+	hasSpeakableText,
 	parseAlignmentUnits,
 	parseAudioDecisionQueries,
 	parseChatMessages,
@@ -1148,17 +1149,90 @@ export class KiwyApp {
 		const caller = resolveCaller(req)
 		const body = (await req.json()) as {
 			model?: string
-			input?: string
+			input?: unknown
+			chunks?: unknown
 			voice?: string
 			response_format?: 'wav' | 'mp3' | 'pcm'
 			speed?: number
 			instructions?: string
 			sample_rate?: number | null
-			seed?: number
+			seed?: unknown
+			max_tokens?: unknown
 		}
 
-		if (!body.model?.trim() || !body.input?.trim()) {
-			return this.errorResponse(400, 'invalid_request', 'model and input are required')
+		if (!body.model?.trim()) {
+			return this.errorResponse(400, 'invalid_request', 'model is required')
+		}
+
+		const hasInput = body.input !== undefined && body.input !== null
+		const hasChunks = body.chunks !== undefined && body.chunks !== null
+		if (hasInput && hasChunks) {
+			return this.errorResponse(400, 'invalid_request', 'Provide either input or chunks, not both')
+		}
+		if (!hasInput && !hasChunks) {
+			return this.errorResponse(400, 'invalid_request', 'Either input or chunks is required')
+		}
+
+		let normalizedInput = ''
+		let normalizedChunks: string[] | undefined
+		if (hasChunks) {
+			if (
+				!Array.isArray(body.chunks) ||
+				body.chunks.length === 0 ||
+				!body.chunks.every((item): item is string => typeof item === 'string')
+			) {
+				return this.errorResponse(
+					400,
+					'invalid_request',
+					'chunks must be a non-empty array of strings',
+				)
+			}
+			const trimmedChunks: string[] = []
+			for (let i = 0; i < body.chunks.length; i += 1) {
+				const chunk = body.chunks[i]?.trim() ?? ''
+				if (!hasSpeakableText(chunk)) {
+					return this.errorResponse(
+						400,
+						'invalid_request',
+						`Chunk at index ${i} must contain at least one speakable character (letter or number)`,
+					)
+				}
+				trimmedChunks.push(chunk)
+			}
+			normalizedChunks = trimmedChunks
+			normalizedInput = trimmedChunks.join('\n')
+		} else {
+			if (typeof body.input !== 'string' || !body.input.trim()) {
+				return this.errorResponse(400, 'invalid_request', 'input must be a non-empty string')
+			}
+			normalizedInput = body.input.trim()
+			if (!hasSpeakableText(normalizedInput)) {
+				return this.errorResponse(
+					400,
+					'invalid_request',
+					'input must contain at least one speakable character (letter or number)',
+				)
+			}
+		}
+
+		let seed: number | undefined
+		if (body.seed !== undefined && body.seed !== null) {
+			if (typeof body.seed !== 'number' || !Number.isInteger(body.seed)) {
+				return this.errorResponse(400, 'invalid_request', 'seed must be an integer')
+			}
+			seed = body.seed
+		}
+
+		let maxTokens: number | undefined
+		if (body.max_tokens !== undefined && body.max_tokens !== null) {
+			if (
+				typeof body.max_tokens !== 'number' ||
+				!Number.isInteger(body.max_tokens) ||
+				body.max_tokens <= 0
+			) {
+				return this.errorResponse(400, 'invalid_request', 'max_tokens must be a positive integer')
+			}
+			maxTokens = body.max_tokens
 		}
 
 		const resolved = this.db.resolveModelOrAlias(body.model.trim())
@@ -1167,14 +1241,22 @@ export class KiwyApp {
 		}
 		const { model, aliasUsed } = resolved
 		const caps = model.capabilities as TtsCapabilities
-		const estTokens = estimateTokenCount(body.input)
-		if (caps.maxSyncTokens && estTokens > caps.maxSyncTokens) {
-			return this.errorResponse(
-				400,
-				'input_too_long_for_sync',
-				`Input (~${estTokens} tokens) exceeds sync limit (${caps.maxSyncTokens}) for ${model.id}; use POST /api/jobs/tts instead.`,
-				{ estimatedTokens: estTokens, maxSyncTokens: caps.maxSyncTokens },
-			)
+		if (caps.maxSyncTokens) {
+			const segmentsToCheck = normalizedChunks ?? [normalizedInput]
+			for (let i = 0; i < segmentsToCheck.length; i += 1) {
+				const seg = segmentsToCheck[i] ?? ''
+				const estTokens = estimateTokenCount(seg)
+				if (estTokens > caps.maxSyncTokens) {
+					return this.errorResponse(
+						400,
+						'input_too_long_for_sync',
+						normalizedChunks
+							? `Chunk ${i} (~${estTokens} tokens) exceeds sync limit (${caps.maxSyncTokens}) for ${model.id}.`
+							: `Input (~${estTokens} tokens) exceeds sync limit (${caps.maxSyncTokens}) for ${model.id}; use POST /api/jobs/tts instead.`,
+						{ estimatedTokens: estTokens, maxSyncTokens: caps.maxSyncTokens },
+					)
+				}
+			}
 		}
 
 		const responseFormat = body.response_format ?? 'wav'
@@ -1215,13 +1297,15 @@ export class KiwyApp {
 				}
 				return driver.synthesize(
 					{
-						input: body.input ?? '',
+						input: normalizedInput,
+						chunks: normalizedChunks,
 						voice: voiceIdUsed ?? undefined,
 						referenceAudioAbsPath: voiceAbsPath,
 						referenceText: voiceRefText,
 						speed: body.speed ?? 1.0,
 						instructions: body.instructions,
-						seed: body.seed,
+						seed,
+						maxTokens,
 						sampleRate: body.sample_rate ?? null,
 					},
 					ctx,
@@ -1265,7 +1349,7 @@ export class KiwyApp {
 			status: 'ok',
 			httpStatus: 200,
 			audioDurationMs: outputDurationMs,
-			inputChars: body.input.length,
+			inputChars: normalizedInput.length,
 			outputChars: null,
 			outputBytes: outputBytes.byteLength,
 			queueMs: Number(queueMs.toFixed(2)),
@@ -1283,19 +1367,30 @@ export class KiwyApp {
 		const bodyPayload = new Uint8Array(outputBytes.byteLength)
 		bodyPayload.set(outputBytes)
 
+		const responseHeaders: Record<string, string> = {
+			'Content-Type': contentType,
+			'Content-Length': String(outputBytes.byteLength),
+			'X-Audio-Sample-Rate': String(outputSampleRate),
+			'X-Audio-Duration-Ms': String(outputDurationMs),
+			'X-Decode-Ms': result.decodeMs.toFixed(2),
+			'X-Kiwy-Queue-Ms': queueMs.toFixed(2),
+			'X-Kiwy-Model': model.id,
+			'X-Kiwy-Runtime': model.runtimeId,
+			'X-Kiwy-Request-Id': requestId,
+		}
+		if (result.hitMaxTokens !== undefined) {
+			responseHeaders['X-Kiwy-Hit-Max-Tokens'] = result.hitMaxTokens ? 'true' : 'false'
+		}
+		if (result.generatedFrames !== undefined) {
+			responseHeaders['X-Kiwy-Generated-Frames'] = String(result.generatedFrames)
+		}
+		if (result.warnings.length > 0) {
+			responseHeaders['X-Kiwy-Warnings'] = result.warnings.join(',')
+		}
+
 		return new Response(bodyPayload, {
 			status: 200,
-			headers: {
-				'Content-Type': contentType,
-				'Content-Length': String(outputBytes.byteLength),
-				'X-Audio-Sample-Rate': String(outputSampleRate),
-				'X-Audio-Duration-Ms': String(outputDurationMs),
-				'X-Decode-Ms': result.decodeMs.toFixed(2),
-				'X-Kiwy-Queue-Ms': queueMs.toFixed(2),
-				'X-Kiwy-Model': model.id,
-				'X-Kiwy-Runtime': model.runtimeId,
-				'X-Kiwy-Request-Id': requestId,
-			},
+			headers: responseHeaders,
 		})
 	}
 

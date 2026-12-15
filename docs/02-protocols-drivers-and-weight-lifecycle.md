@@ -75,19 +75,26 @@
   {
     "model": "fish-drama-3",
     "input": "大家好，欢迎收听今天的节目。",
+    "chunks": null,
     "voice": "lizheng",
     "response_format": "wav",
     "speed": 1.0,
     "instructions": "",
     "sample_rate": null,
-    "seed": 20261021
+    "seed": 20261021,
+    "max_tokens": 1024
   }
   ```
-- **音色解析与格式约束**：
-  1. `voice` 优先匹配 Kiwy `voice_profiles`（如 `lizheng`）：Kiwy 内部读取受管 WAV 并核验 `audio_sha256` 一致性，将内部路径与 `reference_text` 仅传递给受管 Worker（调用方全程不接触路径）；若模型为预置音色模型（如未来 Kokoro），则直接透传 `voice` 名称。
-  2. 默认保留模型原生采样率（如 Fish Drama 3 为 `44100 Hz` 单声道 PCM16 WAV），**绝不静默重采样**；仅当调用方显式指定 `response_format: "mp3"|"pcm"` 或 `sample_rate: 24000` 时由 Kiwy 统一调用 `ffmpeg` 转换。
-  3. 同步长度护栏：输入文本超过模型同步安全上限（Fish Drama 3 为 `192` tokens）时返回 `400 Bad Request`（错误码 `input_too_long_for_sync`），提示改走 `POST /api/jobs/tts` 异步长任务，防止 HTTP 超时与显存失控。
-- **响应头**：`Content-Type`（`audio/wav` / `audio/mpeg` / `audio/pcm`）、`X-Audio-Sample-Rate`、`X-Audio-Duration-Ms`、`X-Decode-Ms`、`X-Kiwy-Model`、`X-Kiwy-Request-Id`。
+- **字段校验、预切分透传与边界约束**：
+  1. `input`（`string`）与 `chunks`（`string[]`）**二选一互斥**（同时传或均未传返回 `400 invalid_request`）。传入显式 `chunks` 时，Worker 在串行锁保护内临时接管 `drama3.split_text` 跳过二次盲切，直接按调用方给定的有序块列表推理，保留原生 `pinned + latest` 跨块音色连贯性，退出即恢复。
+  2. **协议级可发音字符防呆**：`input` 或 `chunks` 中的任一元素在剔除空白与标点后必须包含至少一个 Unicode Letter/Number（`\p{L}|\p{N}`），否则在网关与 Worker 侧均返回 `400 invalid_request`，防止孤立标点触发复读参考音频。
+  3. `seed`（可选整数）在推理前调用 `mx.random.seed(int(seed))`；`max_tokens`（可选正整数，缺省由模型默认 `1024` frames）透传给 `model.generate(..., max_tokens=...)`。
+  4. `voice` 优先匹配 Kiwy `voice_profiles`（如 `lizheng`）：Kiwy 内部读取受管 WAV 并核验 `audio_sha256` 一致性，将内部路径与 `reference_text` 仅传递给受管 Worker（调用方全程不接触路径）；若模型为预置音色模型，则直接透传 `voice` 名称。
+  5. 默认保留模型原生采样率（如 Fish Drama 3 为 `44100 Hz` 单声道 PCM16 WAV），**绝不静默重采样**；仅当调用方显式指定 `response_format: "mp3"|"pcm"` 或 `sample_rate: 24000` 时由 Kiwy 统一调用 `ffmpeg` 转换。
+  6. 同步长度护栏：单条 `input` 或 `chunks` 中任一块超过模型同步安全上限（Fish Drama 3 为 `160` tokens）时返回 `400 Bad Request`（错误码 `input_too_long_for_sync`）。语义切分、长句改写、静音裁剪、停顿拼接与坏段重抽均属于业务调用方职责，Kiwy 保持为纯中立底层推理网关。
+- **响应头**：
+  - Worker → Kiwy：`X-Decode-Ms`、`X-Hit-Max-Tokens`（`true|false`，多块模式下任一内部块顶满 `max_tokens` 即为 `true`）、`X-Generated-Frames`（累计生成帧数）。
+  - Kiwy → 外部调用方：`Content-Type`（`audio/wav` / `audio/mpeg` / `audio/pcm`）、`X-Audio-Sample-Rate`、`X-Audio-Duration-Ms`、`X-Decode-Ms`、`X-Kiwy-Queue-Ms`、`X-Kiwy-Model`、`X-Kiwy-Runtime`、`X-Kiwy-Request-Id`、`X-Kiwy-Hit-Max-Tokens`（`true|false`）、`X-Kiwy-Generated-Frames`、`X-Kiwy-Warnings`（命中上限时包含 `hit_max_tokens`）。
 
 #### `WS /v1/audio/transcriptions/realtime`
 - 严格遵守能力诚实原则：仅当目标模型 `capabilities.streaming === true` 时建立流式会话；向 Batch 模型（Whisper / Qwen3-ASR / Cohere 2）发起连接时立即返回明确错误（`400 streaming_not_supported`），严禁通过外层滑窗或 VAD 伪造流式。

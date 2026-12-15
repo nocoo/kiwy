@@ -220,11 +220,17 @@ describe('Drivers, capability helpers, and host memory parsers', () => {
 		})
 
 		const ttsWav = createSyntheticWav({ durationMs: 300, sampleRate: 44100 })
-		const fish = new FishDramaDriver(async (url) => {
+		const seenFishBodies: Array<Record<string, unknown>> = []
+		const fish = new FishDramaDriver(async (url, init) => {
 			if (String(url).endsWith('/internal/unload')) return new Response(null, { status: 204 })
+			seenFishBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>)
 			return new Response(new Uint8Array(ttsWav), {
 				status: 200,
-				headers: { 'X-Decode-Ms': '42.0' },
+				headers: {
+					'X-Decode-Ms': '42.0',
+					'X-Hit-Max-Tokens': 'true',
+					'X-Generated-Frames': '512',
+				},
 			})
 		})
 		const fishSpec = fish.buildLaunchSpec({
@@ -236,7 +242,13 @@ describe('Drivers, capability helpers, and host memory parsers', () => {
 		})
 		expect(fishSpec.env.HF_HUB_OFFLINE).toBe('1')
 		const ttsRes = await fish.synthesize(
-			{ input: 'hello', speed: 1.0 },
+			{
+				input: 'hello\nworld',
+				chunks: ['hello', 'world'],
+				speed: 1.0,
+				seed: 123,
+				maxTokens: 512,
+			},
 			{
 				runtime: sampleRuntime,
 				model: sampleSttModel,
@@ -246,6 +258,12 @@ describe('Drivers, capability helpers, and host memory parsers', () => {
 		)
 		expect(ttsRes.sampleRate).toBe(44100)
 		expect(ttsRes.decodeMs).toBe(42)
+		expect(ttsRes.hitMaxTokens).toBe(true)
+		expect(ttsRes.generatedFrames).toBe(512)
+		expect(ttsRes.warnings).toContain('hit_max_tokens')
+		expect(seenFishBodies[0]?.chunks).toEqual(['hello', 'world'])
+		expect(seenFishBodies[0]?.seed).toBe(123)
+		expect(seenFishBodies[0]?.max_tokens).toBe(512)
 		await fish.unload({
 			runtime: sampleRuntime,
 			model: sampleSttModel,

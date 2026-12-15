@@ -104,27 +104,104 @@ class StandardizedWorkersTest(unittest.TestCase):
         mod = load_worker_module("fish-drama")
         state = mod.FishDramaState(weight_dir="/tmp/fish", model_id="fish-drama-3")
 
+        seen_seeds: list[int] = []
+        seen_kwargs: list[dict] = []
+
         class FakeFishModel:
             def generate(self, **kwargs):
+                seen_kwargs.append(dict(kwargs))
                 assert kwargs["ref_audio"] == "/tmp/ref.wav"
                 assert kwargs["ref_text"] == "参考文本"
-                yield SimpleNamespace(audio=[0.0, 0.5, -0.5, 0.0], sample_rate=44100)
+                yield SimpleNamespace(audio=[0.0, 0.5, -0.5, 0.0], sample_rate=44100, token_count=48)
 
-        wav_bytes, decode_ms = mod.synthesize_speech(
+        res = mod.synthesize_speech(
             state,
             {
                 "input": "测试合成",
                 "reference_audio_path": "/tmp/ref.wav",
                 "reference_text": "参考文本",
                 "speed": 1.0,
+                "seed": 42,
+                "max_tokens": 512,
             },
             loader_fn=lambda _d: FakeFishModel(),
+            seed_fn=lambda s: seen_seeds.append(s),
         )
-        self.assertGreaterEqual(decode_ms, 0.0)
-        with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+        self.assertGreaterEqual(res.decode_ms, 0.0)
+        self.assertEqual(seen_seeds, [42])
+        self.assertEqual(seen_kwargs[0]["max_tokens"], 512)
+        self.assertFalse(res.hit_max_tokens)
+        self.assertEqual(res.generated_frames, 48)
+        with wave.open(io.BytesIO(res.wav_bytes), "rb") as wf:
             self.assertEqual(wf.getframerate(), 44100)
             self.assertEqual(wf.getnchannels(), 1)
             self.assertEqual(wf.getnframes(), 4)
+
+        # Explicit chunks mode: overrides drama3.split_text, tracks hit_max_tokens across chunks, restores on exit & error
+        state.unload()
+        original_split_calls: list[str] = []
+
+        def orig_split(text: str):
+            original_split_calls.append(text)
+            return ["fallback"]
+
+        fake_drama3 = SimpleNamespace(split_text=orig_split)
+
+        class MultiChunkModel:
+            def generate(self, **kwargs):
+                assert "max_tokens" not in kwargs or kwargs["max_tokens"] == 300
+                resolved = fake_drama3.split_text(kwargs["text"])
+                assert resolved == ["第一段内容。", "第二段内容。"]
+                # Verify non-matching text delegates to original_split_text
+                assert fake_drama3.split_text("other text") == ["fallback"]
+                yield SimpleNamespace(audio=[0.1, 0.2], sample_rate=44100, token_count=120)
+                yield SimpleNamespace(audio=[0.3, 0.4], sample_rate=44100, token_count=300)
+
+        chunk_res = mod.synthesize_speech(
+            state,
+            {
+                "chunks": ["第一段内容。", "第二段内容。"],
+                "max_tokens": 300,
+                "seed": 7,
+            },
+            loader_fn=lambda _d: MultiChunkModel(),
+            seed_fn=lambda s: seen_seeds.append(s),
+            drama3_module=fake_drama3,
+        )
+        self.assertIs(fake_drama3.split_text, orig_split)
+        self.assertEqual(original_split_calls, ["other text"])
+        self.assertTrue(chunk_res.hit_max_tokens)
+        self.assertEqual(chunk_res.generated_frames, 420)
+        self.assertEqual(seen_seeds, [42, 7])
+
+        # Verify split_text is restored even when model.generate raises
+        class FailingModel:
+            def generate(self, **kwargs):
+                raise RuntimeError("boom")
+
+        state.unload()
+        with self.assertRaises(RuntimeError):
+            mod.synthesize_speech(
+                state,
+                {"chunks": ["第一段", "第二段"]},
+                loader_fn=lambda _d: FailingModel(),
+                drama3_module=fake_drama3,
+            )
+        self.assertIs(fake_drama3.split_text, orig_split)
+
+        # Speakable-character & parameter guards
+        for bad_payload in (
+            {"input": ""},
+            {"input": "   。！？…  "},
+            {"chunks": []},
+            {"chunks": ["有效文本", "。"]},
+            {"input": "ok", "seed": True},
+            {"input": "ok", "max_tokens": 0},
+            {"input": "ok", "max_tokens": -5},
+        ):
+            with self.assertRaises(ValueError):
+                mod.validate_speech_payload(bad_payload)
+
         state.unload()
         self.assertEqual(state.health_payload()["vramMb"], 0.0)
 
