@@ -2,7 +2,6 @@ import { type SystemTelemetryResponse, formatDurationMs } from '@kiwy/shared'
 import { Badge } from '@nocoo/basalt/components/badge'
 import { Button } from '@nocoo/basalt/components/button'
 import {
-	ANIMATION_PROPS,
 	AXIS_CONFIG,
 	ChartFrame,
 	GRID_PROPS,
@@ -56,6 +55,12 @@ import { RuntimeStatusBadge, TaskTag } from '../components/StatusBadges.tsx'
 import { WorkspacePageHeader } from '../components/WorkspacePageHeader.tsx'
 import { formatDriverLabel, formatResidencyLabel } from '../viewmodels/badge-format.state.ts'
 import { buildResourcesViewModel, formatTimeHms } from '../viewmodels/resources.state.ts'
+
+const LIVE_CHART_ANIMATION = {
+	isAnimationActive: true,
+	animationDuration: 350,
+	animationEasing: 'ease-out' as const,
+}
 
 export function ResourcesView({
 	telemetry,
@@ -209,7 +214,7 @@ export function ResourcesView({
 										fill={getChartColor(0)}
 										fillOpacity={0.2}
 										strokeWidth={2}
-										{...ANIMATION_PROPS}
+										{...LIVE_CHART_ANIMATION}
 									/>
 									{vm.activeRuntimeSeriesIds.map((rtId, idx) => {
 										const color = getChartColor(idx + 3)
@@ -225,7 +230,7 @@ export function ResourcesView({
 												fill={color}
 												fillOpacity={0.24}
 												strokeWidth={2}
-												{...ANIMATION_PROPS}
+												{...LIVE_CHART_ANIMATION}
 											/>
 										)
 									})}
@@ -237,7 +242,7 @@ export function ResourcesView({
 										fillOpacity={0.55}
 										radius={[3, 3, 0, 0]}
 										maxBarSize={14}
-										{...ANIMATION_PROPS}
+										{...LIVE_CHART_ANIMATION}
 									/>
 									<Line
 										yAxisId="cpu"
@@ -248,7 +253,7 @@ export function ResourcesView({
 										strokeWidth={2}
 										dot={false}
 										activeDot={{ r: 4 }}
-										{...ANIMATION_PROPS}
+										{...LIVE_CHART_ANIMATION}
 									/>
 								</ComposedChart>
 							</ResponsiveContainer>
@@ -277,7 +282,7 @@ export function ResourcesView({
 											innerRadius="54%"
 											outerRadius="80%"
 											paddingAngle={2}
-											{...ANIMATION_PROPS}
+											{...LIVE_CHART_ANIMATION}
 										>
 											{vm.memorySlices.map((slice, index) => (
 												<Cell key={slice.key} fill={getChartColor(index)} />

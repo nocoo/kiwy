@@ -9,7 +9,6 @@ import {
 import { Badge } from '@nocoo/basalt/components/badge'
 import { Button } from '@nocoo/basalt/components/button'
 import {
-	ANIMATION_PROPS,
 	AXIS_CONFIG,
 	BAR_RADIUS,
 	ChartFrame,
@@ -143,7 +142,9 @@ export function OverviewView({
 										dataKey="gb"
 										radius={BAR_RADIUS.vertical}
 										maxBarSize={56}
-										{...ANIMATION_PROPS}
+										isAnimationActive
+										animationDuration={450}
+										animationEasing="ease-out"
 									>
 										{vm.diskSlices.map((slice, index) => (
 											<Cell key={slice.key} fill={getChartColor(index)} />

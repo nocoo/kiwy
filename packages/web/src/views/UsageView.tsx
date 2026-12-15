@@ -2,7 +2,6 @@ import { type UsageEvent, formatDurationMs, formatRtfx } from '@kiwy/shared'
 import { Badge } from '@nocoo/basalt/components/badge'
 import { Button } from '@nocoo/basalt/components/button'
 import {
-	ANIMATION_PROPS,
 	AXIS_CONFIG,
 	ChartFrame,
 	GRID_PROPS,
@@ -117,7 +116,9 @@ export function UsageView({
 											strokeWidth={2}
 											dot={{ r: 3 }}
 											activeDot={{ r: 5 }}
-											{...ANIMATION_PROPS}
+											isAnimationActive
+											animationDuration={450}
+											animationEasing="ease-out"
 										/>
 									))}
 								</LineChart>
