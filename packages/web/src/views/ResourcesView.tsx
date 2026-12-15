@@ -38,12 +38,12 @@ import {
 import { useEffect, useState } from 'react'
 import {
 	Area,
-	AreaChart,
+	Bar,
 	CartesianGrid,
 	Cell,
+	ComposedChart,
 	Legend,
 	Line,
-	LineChart,
 	Pie,
 	PieChart,
 	ResponsiveContainer,
@@ -105,6 +105,12 @@ export function ResourcesView({
 		vm.runtimeRows.find((r) => r.runtime.runtimeId === selectedRuntimeId) ??
 		vm.runtimeRows[0] ??
 		null
+	const combinedSeries = vm.memorySeries.map((memRow, idx) => ({
+		...memRow,
+		controlPlaneCpu: vm.cpuSeries[idx]?.controlPlaneCpu ?? 0,
+		workersCpu: vm.cpuSeries[idx]?.workersCpu ?? 0,
+		activeWorkloads: vm.cpuSeries[idx]?.activeWorkloads ?? 0,
+	}))
 
 	return (
 		<>
@@ -163,130 +169,110 @@ export function ResourcesView({
 				/>
 			</StatGrid>
 
-			<div className="grid grid-cols-1 gap-basalt-layout-lg xl:grid-cols-2">
-				<LayerCard>
-					<CardHeading
-						title="Memory Footprint Over Time"
-						description="Real-time RSS timeline (MiB) for Kiwy control plane and active model workers."
-					/>
-					<LayerCard.Body>
-						{vm.memorySeries.length === 0 ? (
-							<Empty
-								size="sm"
-								title="Sampling telemetry…"
-								description="Waiting for first sample."
-							/>
-						) : (
-							<ChartFrame ariaLabel="Memory footprint over time" size="md">
-								<ResponsiveContainer {...RESPONSIVE_CONTAINER_PROPS}>
-									<AreaChart
-										data={vm.memorySeries}
-										margin={{ top: 8, right: 16, left: 4, bottom: 0 }}
-									>
-										<CartesianGrid {...GRID_PROPS} vertical={false} />
-										<XAxis dataKey="time" {...AXIS_CONFIG} />
-										<YAxis
-											{...AXIS_CONFIG}
-											width={56}
-											tickFormatter={(v) =>
-												Number(v) >= 1024 ? `${(Number(v) / 1024).toFixed(1)}G` : `${v}M`
+			<LayerCard>
+				<CardHeading
+					title="Live Memory & CPU Telemetry Timeline"
+					description="Shared time axis correlating stacked RSS memory (left axis, area) with model worker CPU% (right axis, bars) and control plane CPU% (right axis, line)."
+				/>
+				<LayerCard.Body>
+					{combinedSeries.length === 0 ? (
+						<Empty size="sm" title="Sampling telemetry…" description="Waiting for first sample." />
+					) : (
+						<ChartFrame ariaLabel="Live memory and CPU telemetry timeline" size="lg">
+							<ResponsiveContainer {...RESPONSIVE_CONTAINER_PROPS}>
+								<ComposedChart
+									data={combinedSeries}
+									margin={{ top: 8, right: 12, left: 4, bottom: 0 }}
+								>
+									<CartesianGrid {...GRID_PROPS} vertical={false} />
+									<XAxis dataKey="time" {...AXIS_CONFIG} />
+									<YAxis
+										yAxisId="mem"
+										{...AXIS_CONFIG}
+										width={56}
+										tickFormatter={(v) =>
+											Number(v) >= 1024 ? `${(Number(v) / 1024).toFixed(1)}G` : `${v}M`
+										}
+									/>
+									<YAxis
+										yAxisId="cpu"
+										orientation="right"
+										{...AXIS_CONFIG}
+										width={44}
+										tickFormatter={(v) => `${v}%`}
+									/>
+									<Tooltip
+										{...chartTooltipProps({ cursor: 'line' })}
+										formatter={(value: unknown, name: unknown) => {
+											const label = String(name)
+											const num = Number(value ?? 0)
+											if (label.includes('CPU')) {
+												return [`${num.toFixed(1)}%`, label]
 											}
-										/>
-										<Tooltip
-											{...chartTooltipProps({ cursor: 'line' })}
-											formatter={(value: unknown, name: unknown) => {
-												const mb = Number(value ?? 0)
-												const label =
-													mb >= 1024 ? `${(mb / 1024).toFixed(2)} GiB` : `${mb.toFixed(1)} MiB`
-												return [label, String(name)]
-											}}
-										/>
-										<Legend wrapperStyle={{ fontSize: 12, paddingTop: 8 }} />
-										<Area
-											type="monotone"
-											dataKey="controlPlaneMb"
-											name="kiwy-control-plane"
-											stackId="mem"
-											stroke={chart.primary}
-											fill={chart.primary}
-											fillOpacity={0.22}
-											strokeWidth={2}
-											{...ANIMATION_PROPS}
-										/>
-										{vm.activeRuntimeSeriesIds.map((rtId, idx) => {
-											const color = SERIES_PALETTE[idx % SERIES_PALETTE.length]
-											return (
-												<Area
-													key={rtId}
-													type="monotone"
-													dataKey={rtId}
-													name={rtId}
-													stackId="mem"
-													stroke={color}
-													fill={color}
-													fillOpacity={0.24}
-													strokeWidth={2}
-													{...ANIMATION_PROPS}
-												/>
-											)
-										})}
-									</AreaChart>
-								</ResponsiveContainer>
-							</ChartFrame>
-						)}
-					</LayerCard.Body>
-				</LayerCard>
-
-				<LayerCard>
-					<CardHeading
-						title="CPU Utilization & Workload Concurrency"
-						description="Control plane vs model workers CPU% across the live rolling window."
-					/>
-					<LayerCard.Body>
-						{vm.cpuSeries.length === 0 ? (
-							<Empty size="sm" title="Sampling CPU…" description="Waiting for first sample." />
-						) : (
-							<ChartFrame ariaLabel="CPU utilization over time" size="md">
-								<ResponsiveContainer {...RESPONSIVE_CONTAINER_PROPS}>
-									<LineChart data={vm.cpuSeries} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
-										<CartesianGrid {...GRID_PROPS} vertical={false} />
-										<XAxis dataKey="time" {...AXIS_CONFIG} />
-										<YAxis {...AXIS_CONFIG} width={44} tickFormatter={(v) => `${v}%`} />
-										<Tooltip
-											{...chartTooltipProps({ cursor: 'line' })}
-											formatter={(value: unknown, name: unknown) => [
-												`${Number(value ?? 0).toFixed(1)}%`,
-												String(name),
-											]}
-										/>
-										<Legend wrapperStyle={{ fontSize: 12, paddingTop: 8 }} />
-										<Line
-											type="monotone"
-											dataKey="controlPlaneCpu"
-											name="Control Plane CPU"
-											stroke={chart.teal}
-											strokeWidth={2}
-											dot={false}
-											activeDot={{ r: 4 }}
-											{...ANIMATION_PROPS}
-										/>
-										<Line
-											type="monotone"
-											dataKey="workersCpu"
-											name="Model Workers CPU"
-											stroke={chart.rose}
-											strokeWidth={2}
-											dot={false}
-											activeDot={{ r: 4 }}
-											{...ANIMATION_PROPS}
-										/>
-									</LineChart>
-								</ResponsiveContainer>
-							</ChartFrame>
-						)}
-					</LayerCard.Body>
-				</LayerCard>
-			</div>
+											return [
+												num >= 1024 ? `${(num / 1024).toFixed(2)} GiB` : `${num.toFixed(1)} MiB`,
+												label,
+											]
+										}}
+									/>
+									<Legend wrapperStyle={{ fontSize: 12, paddingTop: 8 }} />
+									<Area
+										yAxisId="mem"
+										type="monotone"
+										dataKey="controlPlaneMb"
+										name="kiwy-control-plane (RSS)"
+										stackId="mem"
+										stroke={chart.primary}
+										fill={chart.primary}
+										fillOpacity={0.2}
+										strokeWidth={2}
+										{...ANIMATION_PROPS}
+									/>
+									{vm.activeRuntimeSeriesIds.map((rtId, idx) => {
+										const color = SERIES_PALETTE[idx % SERIES_PALETTE.length]
+										return (
+											<Area
+												key={rtId}
+												yAxisId="mem"
+												type="monotone"
+												dataKey={rtId}
+												name={`${rtId} (RSS)`}
+												stackId="mem"
+												stroke={color}
+												fill={color}
+												fillOpacity={0.24}
+												strokeWidth={2}
+												{...ANIMATION_PROPS}
+											/>
+										)
+									})}
+									<Bar
+										yAxisId="cpu"
+										dataKey="workersCpu"
+										name="Model Workers CPU%"
+										fill={chart.rose}
+										fillOpacity={0.55}
+										radius={[3, 3, 0, 0]}
+										maxBarSize={14}
+										{...ANIMATION_PROPS}
+									/>
+									<Line
+										yAxisId="cpu"
+										type="monotone"
+										dataKey="controlPlaneCpu"
+										name="Control Plane CPU%"
+										stroke={chart.amber}
+										strokeWidth={2}
+										dot={false}
+										activeDot={{ r: 4 }}
+										{...ANIMATION_PROPS}
+									/>
+								</ComposedChart>
+							</ResponsiveContainer>
+						</ChartFrame>
+					)}
+				</LayerCard.Body>
+			</LayerCard>
 
 			<div className="grid grid-cols-1 gap-basalt-layout-lg xl:grid-cols-3">
 				<LayerCard>
