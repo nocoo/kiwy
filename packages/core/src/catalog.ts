@@ -447,7 +447,7 @@ export const BUILTIN_CATALOG: readonly CatalogModelSpec[] = [
 		task: 'turn_detection',
 		family: 'Fish Realtime ATD',
 		vendor: 'fish',
-		sourceRepo: 'fishaudio/realtime1-mini-atd',
+		sourceRepo: 'nocooo/realtime1-mini-atd-mlx-8bit',
 		quantization: '8bit-lm-bf16-enc',
 		license: 'Fish-Audio-Community-1.1',
 		upstreamModelRef: 'realtime1-mini-atd-8bit',
@@ -559,7 +559,7 @@ export function seedMockCatalog(paths: KiwyHomePaths, db: KiwyDatabase): void {
 		{
 			id: 'mock-realtime1-mini-atd',
 			displayName: 'Fish Realtime1-Mini ATD (Mock)',
-			sourceRepo: 'fishaudio/realtime1-mini-atd',
+			sourceRepo: 'nocooo/realtime1-mini-atd-mlx-8bit',
 			quantization: '8bit-lm-bf16-enc',
 			license: 'Fish-Audio-Community-1.1',
 			payload: 'mock-weight-fish-atd-v1'.repeat(16),

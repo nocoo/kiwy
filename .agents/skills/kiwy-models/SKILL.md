@@ -24,7 +24,7 @@ The single source of truth for built-in models, runtimes, ports, capabilities, a
 | `audio_decision` | `qwen-audio-3.1-jev-4bit` | `audio-decision/default` | `mlx-qwen-audio-3.1-jev-4bit` | `vanch007/Qwen-Audio-3.1-Jev-MLX-4bit` | `4bit` | `mlx-audio-jev` (`:18185` / `ondemand`) | ~19.9 GiB |
 | `diarization` | `nemotron-3-diarization-8bit` | `diarization/default` | `mlx-nemotron-3-diarization-8bit` | `mlx-community/Nemotron-3-Diarization-8bit` | `8bit` | `mlx-audio-diarizer` (`:18186` / `ondemand`) | ~102 MiB |
 | `audio_chat` | `realtime1-mini-thinker-4bit` | `audio-chat/default` | `mlx-realtime1-mini-thinker-4bit` | `pratikgx/realtime1-mini-thinker-mlx-4bit` | `4bit` | `mlx-fish-thinker` (`:18188` / `ondemand`) | ~19.4 GiB |
-| `turn_detection` | `realtime1-mini-atd-8bit` | `turn-detection/default` | `mlx-realtime1-mini-atd-8bit` | `fishaudio/realtime1-mini-atd` | `8bit-lm-bf16-enc` | `mlx-fish-atd` (`:18189` / `ondemand`) | ~4.74 GiB |
+| `turn_detection` | `realtime1-mini-atd-8bit` | `turn-detection/default` | `mlx-realtime1-mini-atd-8bit` | `nocooo/realtime1-mini-atd-mlx-8bit` | `8bit-lm-bf16-enc` | `mlx-fish-atd` (`:18189` / `ondemand`) | ~4.74 GiB |
 
 Residency policies:
 - `pinned`: Kept warm (`mlx-whisper`).
@@ -101,7 +101,7 @@ Run from `/Users/nocoo/workspace/personal/kiwy` (requires Apple Silicon macOS, `
 
      rm -rf "$TMP_DIR"
      ```
-     Repeat for each desired model from the catalog table above (all 11 weights total ~97.3 GiB).
+     Repeat for each desired model from the catalog table above (all 12 weights total ~102.0 GiB).
 4. **Verify integrity & live MLX inference**:
    ```sh
    bun run kiwy -- status
