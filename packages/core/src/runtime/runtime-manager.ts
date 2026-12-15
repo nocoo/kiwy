@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ActiveWorkloadSnapshot, ModelTask, PublicRuntime, RuntimeStatus } from '@kiwy/shared'
-import type { KiwyDatabase, ModelRow, RuntimeRow } from '../db/database.ts'
+import type { KiwyDatabase, ModelRow, RuntimeRow, WeightAssetRow } from '../db/database.ts'
 import type { DriverRegistry } from '../drivers/registry.ts'
 import type { DriverCallContext, WorkerLaunchSpec } from '../drivers/types.ts'
 import type { KiwyHomePaths } from '../home.ts'
@@ -98,6 +98,7 @@ export class RuntimeManager {
 	private readonly healthPollMs: number
 	private readonly now: () => number
 	private readonly states = new Map<string, LiveRuntimeState>()
+	private readonly startingRuntimes = new Map<string, Promise<PublicRuntime>>()
 	private readonly activeWorkloads = new Map<
 		string,
 		{
@@ -320,6 +321,10 @@ export class RuntimeManager {
 		if (state.status === 'ready' || state.status === 'busy') {
 			return this.getPublicRuntime(runtime)
 		}
+		const inflight = this.startingRuntimes.get(runtimeId)
+		if (inflight) {
+			return inflight
+		}
 
 		const models = this.db.listModelsByRuntime(runtimeId)
 		const primaryModel = preferredModel ?? models[0]
@@ -331,10 +336,37 @@ export class RuntimeManager {
 			throw new Error(`Weight asset not found for model ${primaryModel.id}`)
 		}
 
-		await this.enforceMemoryBudget(runtime)
+		// Register single-flight promise synchronously before any await so concurrent callers share one spawn.
+		const startPromise = this.launchRuntime(runtime, state, models, primaryModel, weight).finally(
+			() => {
+				if (this.startingRuntimes.get(runtimeId) === startPromise) {
+					this.startingRuntimes.delete(runtimeId)
+				}
+			},
+		)
+		this.startingRuntimes.set(runtimeId, startPromise)
+		return startPromise
+	}
 
+	private async launchRuntime(
+		runtime: RuntimeRow,
+		state: LiveRuntimeState,
+		models: ModelRow[],
+		primaryModel: ModelRow,
+		weight: WeightAssetRow,
+	): Promise<PublicRuntime> {
+		const runtimeId = runtime.id
 		state.status = 'starting'
 		state.lastError = null
+		try {
+			await this.enforceMemoryBudget(runtime)
+		} catch (error) {
+			if (state.status === 'starting') {
+				state.status = 'stopped'
+			}
+			throw error
+		}
+
 		const driver = this.drivers.resolve(runtime.driver)
 		const weightAbsDir = this.weights.resolveSnapshotDir(weight)
 

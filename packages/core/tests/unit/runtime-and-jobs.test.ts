@@ -287,6 +287,154 @@ describe('RuntimeManager and JobManager', () => {
 		}
 	})
 
+	test('deduplicates concurrent startRuntime and acquireStream calls per runtimeId and retries cleanly after failure', async () => {
+		const nowIso = new Date().toISOString()
+		db.upsertRuntime({
+			id: 'ext-atd-rt',
+			displayName: 'External ATD',
+			driver: 'mlx-fish-atd',
+			kind: 'turn_detection',
+			venvRelPath: 'ext-atd-rt',
+			host: '127.0.0.1',
+			port: 18298,
+			residency: 'ondemand',
+			idleUnloadSec: 60,
+			estResidentMb: 512,
+			estPeakMb: 1024,
+			config: {},
+			enabled: true,
+			createdAt: nowIso,
+			updatedAt: nowIso,
+		})
+		db.upsertModel({
+			id: 'ext-atd-model',
+			displayName: 'External ATD Model',
+			task: 'turn_detection',
+			family: 'Fish-ATD',
+			vendor: 'fishaudio',
+			runtimeId: 'ext-atd-rt',
+			weightAssetId: 'mock-whisper-turbo',
+			upstreamModelRef: 'ext-atd-model',
+			capabilities: {
+				task: 'turn_detection',
+				batch: false,
+				streaming: true,
+				chunkMs: 80,
+				maxContextChunks: 150,
+				prerollChunks: 6,
+				languages: ['en', 'zh'],
+			},
+			defaults: {},
+			enabled: true,
+			createdAt: nowIso,
+			updatedAt: nowIso,
+		})
+
+		let availMb = 32_768
+		let spawnCount = 0
+		let probeCalls = 0
+		let crashNextSpawn = false
+		const exitResolvers: Array<(code: number | null) => void> = []
+
+		const manager = new RuntimeManager(
+			paths,
+			db,
+			weights,
+			new DriverRegistry({ forceMock: false }),
+			{
+				repoRoot: tempDir,
+				healthPollMs: 10,
+				healthTimeoutMs: 500,
+				getMemorySnapshot: () => ({
+					totalMemBytes: 64 * 1024 ** 3,
+					availableMemBytes: availMb * 1024 ** 2,
+					swapUsedBytes: 0,
+				}),
+				spawnProcess: (): ManagedProcess => {
+					spawnCount += 1
+					const pid = 51000 + spawnCount
+					const shouldCrash = crashNextSpawn
+					let resolveExit!: (code: number | null) => void
+					const exited = new Promise<number | null>((resolve) => {
+						resolveExit = resolve
+					})
+					exitResolvers.push(resolveExit)
+					if (shouldCrash) {
+						queueMicrotask(() => resolveExit(3))
+					}
+					return {
+						pid,
+						kill: () => resolveExit(0),
+						exited,
+					}
+				},
+				probeHealth: async () => {
+					probeCalls += 1
+					await Bun.sleep(15)
+					return probeCalls >= 2
+						? { ok: true, loadedModels: ['ext-atd-model'], vramMb: 600 }
+						: { ok: false }
+				},
+			},
+		)
+
+		const atdModel = db.getModel('ext-atd-model')
+		if (!atdModel) throw new Error('missing ext-atd-model')
+
+		// Two simultaneous acquireStream calls plus a staggered startRuntime 9ms later must share one spawn
+		const p1 = manager.acquireStream(atdModel)
+		const p2 = manager.acquireStream(atdModel)
+		await Bun.sleep(9)
+		const p3 = manager.startRuntime('ext-atd-rt')
+
+		const [lease1, lease2, rtState] = await Promise.all([p1, p2, p3])
+		expect(spawnCount).toBe(1)
+		expect(rtState.status).toBe('ready')
+		expect(rtState.pid).toBe(51001)
+		expect(manager.listPublicRuntimes().find((r) => r.id === 'ext-atd-rt')?.activeStreams).toBe(2)
+		const launchLogs = manager
+			.getLogs('ext-atd-rt')
+			.filter((entry) => entry.line.startsWith('Launching '))
+		expect(launchLogs.length).toBe(1)
+
+		lease1.release()
+		lease2.release()
+		await manager.stopRuntime('ext-atd-rt')
+
+		// MemoryBudgetError during concurrent startup must reset status to stopped and release the lock
+		availMb = 128
+		const [memErr1, memErr2] = await Promise.allSettled([
+			manager.startRuntime('ext-atd-rt'),
+			manager.startRuntime('ext-atd-rt'),
+		])
+		expect(memErr1.status).toBe('rejected')
+		expect(memErr2.status).toBe('rejected')
+		expect(manager.getRuntimeStatus('ext-atd-rt')).toBe('stopped')
+		expect(spawnCount).toBe(1)
+
+		// Early worker crash during concurrent startup must reject both callers and allow a clean retry
+		availMb = 32_768
+		crashNextSpawn = true
+		probeCalls = 0
+		const [crash1, crash2] = await Promise.allSettled([
+			manager.startRuntime('ext-atd-rt'),
+			manager.startRuntime('ext-atd-rt'),
+		])
+		expect(crash1.status).toBe('rejected')
+		expect(crash2.status).toBe('rejected')
+		expect(spawnCount).toBe(2)
+		expect(manager.getRuntimeStatus('ext-atd-rt')).toBe('error')
+
+		// Subsequent retry succeeds cleanly with a fresh single spawn
+		crashNextSpawn = false
+		probeCalls = 0
+		const recovered = await manager.startRuntime('ext-atd-rt')
+		expect(recovered.status).toBe('ready')
+		expect(recovered.pid).toBe(51003)
+		expect(spawnCount).toBe(3)
+		await manager.stopRuntime('ext-atd-rt')
+	})
+
 	test('splits longform text, synthesizes with checkpoints, verifies via STT, cancels, and resumes', async () => {
 		const chunks = splitLongformText(
 			'第一句欢迎来到本地语音平台。第二句我们来测试长文本自动切段！第三句结束后将进行本地转写质检。',
