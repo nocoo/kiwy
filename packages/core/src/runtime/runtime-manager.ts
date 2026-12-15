@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { PublicRuntime, RuntimeStatus } from '@kiwy/shared'
+import type { ActiveWorkloadSnapshot, ModelTask, PublicRuntime, RuntimeStatus } from '@kiwy/shared'
 import type { KiwyDatabase, ModelRow, RuntimeRow } from '../db/database.ts'
 import type { DriverRegistry } from '../drivers/registry.ts'
 import type { DriverCallContext, WorkerLaunchSpec } from '../drivers/types.ts'
@@ -97,6 +98,17 @@ export class RuntimeManager {
 	private readonly healthPollMs: number
 	private readonly now: () => number
 	private readonly states = new Map<string, LiveRuntimeState>()
+	private readonly activeWorkloads = new Map<
+		string,
+		{
+			id: string
+			runtimeId: string
+			modelId: string
+			task: ModelTask
+			startedAtMs: number
+			phase: string
+		}
+	>()
 
 	constructor(
 		paths: KiwyHomePaths,
@@ -169,6 +181,21 @@ export class RuntimeManager {
 
 	getRuntimeStatus(runtimeId: string): RuntimeStatus {
 		return this.getOrInitState(runtimeId).status
+	}
+
+	getActiveWorkloads(): ActiveWorkloadSnapshot[] {
+		const nowMs = this.now()
+		return [...this.activeWorkloads.values()]
+			.sort((a, b) => a.startedAtMs - b.startedAtMs)
+			.map((w) => ({
+				id: w.id,
+				runtimeId: w.runtimeId,
+				modelId: w.modelId,
+				task: w.task,
+				startedAt: new Date(w.startedAtMs).toISOString(),
+				elapsedMs: Math.max(0, nowMs - w.startedAtMs),
+				phase: w.phase,
+			}))
 	}
 
 	getTotalWorkersVramBytes(): number {
@@ -491,10 +518,21 @@ export class RuntimeManager {
 		})
 
 		await prevTail
+		const workloadId = `wk_${randomUUID().slice(0, 8)}`
+		this.activeWorkloads.set(workloadId, {
+			id: workloadId,
+			runtimeId: runtime.id,
+			modelId: model.id,
+			task: model.task,
+			startedAtMs: this.now(),
+			phase: 'starting',
+		})
 		try {
 			await this.startRuntime(runtime.id, model)
 			const queueMs = Math.max(0, performance.now() - enqueuedAt)
 			state.status = 'busy'
+			const active = this.activeWorkloads.get(workloadId)
+			if (active) active.phase = 'inferring'
 			const driver = this.drivers.resolve(runtime.driver)
 			const callCtx: DriverCallContext = {
 				runtime,
@@ -521,6 +559,7 @@ export class RuntimeManager {
 			}
 			throw error
 		} finally {
+			this.activeWorkloads.delete(workloadId)
 			release()
 		}
 	}
@@ -543,6 +582,15 @@ export class RuntimeManager {
 			state.loadedModels.push(model.id)
 		}
 		const baseUrl = `http://${runtime.host}:${runtime.port}`
+		const workloadId = `st_${randomUUID().slice(0, 8)}`
+		this.activeWorkloads.set(workloadId, {
+			id: workloadId,
+			runtimeId: runtime.id,
+			modelId: model.id,
+			task: model.task,
+			startedAtMs: this.now(),
+			phase: 'streaming',
+		})
 		let released = false
 		return {
 			runtime,
@@ -553,6 +601,7 @@ export class RuntimeManager {
 			release: () => {
 				if (released) return
 				released = true
+				this.activeWorkloads.delete(workloadId)
 				state.activeStreams = Math.max(0, state.activeStreams - 1)
 				state.lastUsedAt = new Date(this.now()).toISOString()
 				if (!driver.inProcess && state.status === 'ready') {

@@ -10,6 +10,7 @@ import type {
 	PublicVoiceProfile,
 	PublicWeightAsset,
 	SystemResources,
+	SystemTelemetryResponse,
 	UsageEvent,
 	UsageSummaryResponse,
 } from '@kiwy/shared'
@@ -51,6 +52,7 @@ export interface TtsPlaygroundResult {
 export const kiwyApi = {
 	fetchLive: () => requestJson<LiveHealthResponse>('/api/live'),
 	fetchSystemResources: () => requestJson<SystemResources>('/api/system/resources'),
+	fetchSystemTelemetry: () => requestJson<SystemTelemetryResponse>('/api/system/telemetry'),
 	fetchModelsAndAliases: () =>
 		requestJson<{ models: PublicModel[]; aliases: ModelAlias[] }>('/api/models'),
 	fetchWeights: () =>

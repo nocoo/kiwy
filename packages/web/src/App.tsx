@@ -6,6 +6,7 @@ import {
 	type PublicRuntime,
 	type PublicVoiceProfile,
 	type SystemResources,
+	type SystemTelemetryResponse,
 	type UsageEvent,
 	type UsageSummaryResponse,
 	formatBytes,
@@ -40,6 +41,7 @@ import { JobsView } from './views/JobsView.tsx'
 import { ModelsView } from './views/ModelsView.tsx'
 import { OverviewView } from './views/OverviewView.tsx'
 import { PlaygroundView } from './views/PlaygroundView.tsx'
+import { ResourcesView } from './views/ResourcesView.tsx'
 import { UsageView } from './views/UsageView.tsx'
 import { VoicesView } from './views/VoicesView.tsx'
 
@@ -59,6 +61,15 @@ export function App() {
 	const [jobs, setJobs] = useState<PublicJobRecord[]>([])
 	const [usageSummary, setUsageSummary] = useState<UsageSummaryResponse | null>(null)
 	const [usageEvents, setUsageEvents] = useState<UsageEvent[]>([])
+	const [telemetry, setTelemetry] = useState<SystemTelemetryResponse | null>(null)
+
+	const pollTelemetry = useCallback(async () => {
+		try {
+			setTelemetry(await kiwyApi.fetchSystemTelemetry())
+		} catch {
+			// Keep last telemetry snapshot during transient poll errors
+		}
+	}, [])
 
 	const refreshAll = useCallback(async () => {
 		setLoading(true)
@@ -407,6 +418,17 @@ export function App() {
 						)}
 						{route === 'usage' && (
 							<UsageView events={usageEvents} onRefresh={() => void refreshAll()} />
+						)}
+						{route === 'resources' && (
+							<ResourcesView
+								telemetry={telemetry}
+								busyId={busyId}
+								onPollTelemetry={pollTelemetry}
+								onRuntimeAction={async (runtimeId, action) => {
+									await handleRuntimeAction(runtimeId, action)
+									await pollTelemetry()
+								}}
+							/>
 						)}
 					</AppFrame>
 				</TooltipProvider>

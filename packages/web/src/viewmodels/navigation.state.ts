@@ -1,4 +1,11 @@
-export type KiwyRoute = 'overview' | 'playground' | 'jobs' | 'usage' | 'models' | 'voices'
+export type KiwyRoute =
+	| 'overview'
+	| 'playground'
+	| 'jobs'
+	| 'usage'
+	| 'models'
+	| 'voices'
+	| 'resources'
 
 export interface RouteMeta {
 	route: KiwyRoute
@@ -61,6 +68,15 @@ export const KIWY_ROUTES: readonly RouteMeta[] = [
 		title: 'Reference Voice Library',
 		description:
 			'Manage SHA-256 verified reference audio clips and auto-draft transcripts with local STT.',
+		group: 'assets',
+	},
+	{
+		route: 'resources',
+		path: '/resources',
+		label: 'Resources',
+		title: 'Local Resources & Telemetry',
+		description:
+			'Monitor live process footprints, active model workloads, and unified memory time-series.',
 		group: 'assets',
 	},
 ]

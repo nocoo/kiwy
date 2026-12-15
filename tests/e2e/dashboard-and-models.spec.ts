@@ -63,6 +63,11 @@ test.describe('Kiwy Overview & Models Dashboard', () => {
 		await page.getByRole('button', { name: 'Delete cohere-transcribe-2.0' }).click()
 		await expect(page.getByText(/Delete weight asset mock-cohere-transcribe/)).toBeVisible()
 		await page.getByRole('button', { name: 'Cancel' }).click()
+
+		await page.goto('/resources')
+		await expect(page.getByRole('heading', { name: 'Local Resources & Telemetry' })).toBeVisible()
+		await expect(page.getByText('Kiwy Control Plane').first()).toBeVisible()
+		await expect(page.getByText('Process & Model Runtime Resource Matrix')).toBeVisible()
 		expect(errors).toEqual([])
 	})
 })

@@ -465,3 +465,78 @@ export interface LegacyMigrationReport {
 	totalMigratableBytes: number
 	migratedCount: number
 }
+
+export interface ProcessTelemetry {
+	pid: number
+	rssBytes: number
+	heapUsedBytes: number
+	cpuPercent: number
+	uptimeSec: number
+}
+
+export interface ActiveWorkloadSnapshot {
+	id: string
+	runtimeId: string
+	modelId: string
+	task: ModelTask
+	startedAt: string
+	elapsedMs: number
+	phase: string
+}
+
+export interface RuntimeLogItem {
+	ts: string
+	stream: 'stdout' | 'stderr' | 'system'
+	line: string
+}
+
+export interface RuntimeTelemetryEntry {
+	runtimeId: string
+	displayName: string
+	kind: RuntimeKind
+	driver: DriverKind
+	port: number
+	residency: RuntimeResidency
+	status: RuntimeStatus
+	pid: number | null
+	loadedModels: string[]
+	activeStreams: number
+	idleUnloadSec: number
+	lastUsedAt: string | null
+	estResidentMb: number
+	estPeakMb: number
+	vramMb: number
+	rssBytes: number
+	cpuPercent: number
+	uptimeSec: number
+	recentLogs: RuntimeLogItem[]
+}
+
+export interface TelemetrySeriesPoint {
+	ts: string
+	hostMemUsedGb: number
+	hostMemUsedPercent: number
+	swapUsedGb: number
+	controlPlaneRssMb: number
+	controlPlaneCpuPercent: number
+	workersRssMb: number
+	workersCpuPercent: number
+	activeWorkloadsCount: number
+	byRuntimeMb: Record<string, number>
+}
+
+export interface SystemTelemetryResponse {
+	sampledAt: string
+	host: {
+		totalMemBytes: number
+		availableMemBytes: number
+		usedMemBytes: number
+		swapUsedBytes: number
+		cpuCores: number
+		loadAvg1m: number
+	}
+	controlPlane: ProcessTelemetry
+	runtimes: RuntimeTelemetryEntry[]
+	activeWorkloads: ActiveWorkloadSnapshot[]
+	series: TelemetrySeriesPoint[]
+}

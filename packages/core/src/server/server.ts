@@ -39,6 +39,7 @@ import {
 } from '../drivers/types.ts'
 import { type KiwyHomePaths, ensureKiwyHome, getForbiddenHostRoots } from '../home.ts'
 import { JobManager } from '../jobs/job-manager.ts'
+import { ResourceMonitor } from '../runtime/resource-monitor.ts'
 import { MemoryBudgetError, RuntimeManager, type StreamLease } from '../runtime/runtime-manager.ts'
 import { type HostMemorySnapshot, readHostMemorySnapshot } from '../runtime/system-memory.ts'
 import { findRepoRoot, getKiwyVersion } from '../version.ts'
@@ -68,6 +69,7 @@ export class KiwyApp {
 	readonly voices: VoiceManager
 	readonly drivers: DriverRegistry
 	readonly runtimes: RuntimeManager
+	readonly monitor: ResourceMonitor
 	readonly jobs: JobManager
 	readonly version: string
 	readonly mockWorkers: boolean
@@ -95,6 +97,9 @@ export class KiwyApp {
 		this.drivers = new DriverRegistry({ forceMock: this.mockWorkers })
 		this.runtimes = new RuntimeManager(this.paths, this.db, this.weights, this.drivers, {
 			repoRoot: options.repoRoot ?? findRepoRoot(),
+			getMemorySnapshot: this.getMemorySnapshot,
+		})
+		this.monitor = new ResourceMonitor(this.runtimes, {
 			getMemorySnapshot: this.getMemorySnapshot,
 		})
 
@@ -454,6 +459,10 @@ export class KiwyApp {
 					disk: computeDiskBreakdown(this.paths),
 				}
 				return this.jsonResponse(payload)
+			}
+
+			if (method === 'GET' && pathname === '/api/system/telemetry') {
+				return this.jsonResponse(this.monitor.sample())
 			}
 
 			// --- OpenAI Compatible Data Plane (/v1/*) ---
