@@ -296,7 +296,7 @@ export function ResourcesView({
 					/>
 					<LayerCard.Body className="space-y-4">
 						{vm.memorySlices.length > 0 && (
-							<ChartFrame ariaLabel="Unified memory allocation" size="sm">
+							<ChartFrame ariaLabel="Unified memory allocation" size="md">
 								<ResponsiveContainer {...RESPONSIVE_CONTAINER_PROPS}>
 									<PieChart>
 										<Pie
@@ -305,8 +305,8 @@ export function ResourcesView({
 											nameKey="label"
 											cx="50%"
 											cy="50%"
-											innerRadius={54}
-											outerRadius={82}
+											innerRadius="54%"
+											outerRadius="80%"
 											paddingAngle={2}
 											{...ANIMATION_PROPS}
 										>
@@ -565,7 +565,7 @@ export function ResourcesView({
 										<TableCell className="align-middle whitespace-nowrap font-mono text-basalt-xs tabular-nums">
 											{rt.pid ?? '—'} · :{rt.port}
 										</TableCell>
-										<TableCell className="align-middle min-w-44">
+										<TableCell className="align-middle min-w-32">
 											<div className="space-y-1">
 												<div className="flex items-center justify-between gap-2 font-mono text-basalt-xs tabular-nums">
 													<span>{row.rssFormatted}</span>
