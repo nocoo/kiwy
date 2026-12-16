@@ -461,7 +461,13 @@ describe('CLI runner and KiwyApp HTTP handlers (unit)', () => {
 				JSON.stringify([
 					{ id: 'emo', task: 'choice', question: 'Emotion?', criteria: ['Neutral', 'Happy'] },
 					{ id: 'conflict', task: 'noul', question: 'Conflict?' },
-					{ id: 'energy', task: 'score', question: 'Energy?', scoreValues: [1, 2, 3] },
+					{
+						id: 'energy',
+						task: 'score',
+						question: 'Energy?',
+						criteria: ['Low', 'Medium', 'High'],
+						scoreValues: [1, 2, 3],
+					},
 				]),
 			)
 			const decRes = await app.handleRequest(
@@ -502,6 +508,24 @@ describe('CLI runner and KiwyApp HTTP handlers (unit)', () => {
 					)
 				).status,
 			).toBe(400)
+
+			const badScoreForm = new FormData()
+			badScoreForm.append('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'm.wav')
+			badScoreForm.append(
+				'queries',
+				JSON.stringify([
+					{ id: 'energy', task: 'score', question: 'Energy?', scoreValues: [1, 2, 3] },
+				]),
+			)
+			const badScoreRes = await app.handleRequest(
+				new Request('http://127.0.0.1/v1/audio/decisions', {
+					method: 'POST',
+					body: badScoreForm,
+				}),
+			)
+			expect(badScoreRes.status).toBe(400)
+			const badScoreBody = (await badScoreRes.json()) as { error: { code: string } }
+			expect(badScoreBody.error.code).toBe('invalid_queries')
 
 			const badDecModelForm = new FormData()
 			badDecModelForm.append(

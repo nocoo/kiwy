@@ -477,31 +477,99 @@ describe('Drivers, capability helpers, and host memory parsers', () => {
 		const parsedQueries = parseAudioDecisionQueries(
 			JSON.stringify([
 				{ id: 'emo', task: 'choice', question: 'Emotion?', criteria: ['Neutral', 'Happy'] },
+				{
+					id: 'intent',
+					task: 'choice',
+					question: 'Intent?',
+					criteria: { ask: 'Asking a question', inform: null },
+				},
 				{ task: 'noul', question: 'Conflict?' },
-				{ id: 'eng', task: 'score', question: 'Energy?', scoreValues: [1, 2, 3] },
+				{
+					id: 'urgency',
+					task: 'noul',
+					question: 'Urgent?',
+					criteria: { true: 'Speaker sounds urgent', false: 'Speaker sounds relaxed' },
+				},
+				{ id: 'noul_num', task: 'noul', question: 'Loud?', criteria: [0, 1] },
+				{
+					id: 'eng',
+					task: 'score',
+					question: 'Energy?',
+					criteria: ['Low', 'Medium', 'High'],
+					scoreValues: [1, 2, 3],
+				},
 			]),
 		)
-		expect(parsedQueries).toHaveLength(3)
-		expect(parsedQueries[1]?.id).toBe('q2')
-		expect(() => parseAudioDecisionQueries('{bad')).toThrow(WorkerHttpError)
-		expect(() => parseAudioDecisionQueries('[]')).toThrow(WorkerHttpError)
-		expect(() => parseAudioDecisionQueries('[null]')).toThrow(WorkerHttpError)
-		expect(() =>
-			parseAudioDecisionQueries(JSON.stringify([{ task: 'unknown', question: 'q' }])),
-		).toThrow(WorkerHttpError)
-		expect(() =>
-			parseAudioDecisionQueries(JSON.stringify([{ task: 'noul', question: '  ' }])),
-		).toThrow(WorkerHttpError)
-		expect(() =>
-			parseAudioDecisionQueries(
-				JSON.stringify([{ task: 'choice', question: 'q', criteria: ['only-one'] }]),
-			),
-		).toThrow(WorkerHttpError)
-		expect(() =>
-			parseAudioDecisionQueries(
-				JSON.stringify([{ task: 'score', question: 'q', scoreValues: [] }]),
-			),
-		).toThrow(WorkerHttpError)
+		expect(parsedQueries).toHaveLength(6)
+		expect(parsedQueries[1]?.criteria).toEqual({ ask: 'Asking a question', inform: null })
+		expect(parsedQueries[2]?.id).toBe('q3')
+		expect(parsedQueries[2]?.criteria).toBeUndefined()
+		expect(parsedQueries[3]?.criteria).toEqual({
+			true: 'Speaker sounds urgent',
+			false: 'Speaker sounds relaxed',
+		})
+		expect(parsedQueries[4]?.criteria).toEqual([0, 1])
+		expect(parsedQueries[5]?.criteria).toEqual(['Low', 'Medium', 'High'])
+		expect(parsedQueries[5]?.scoreValues).toEqual([1, 2, 3])
+
+		const invalidDecisionCases = [
+			'{bad',
+			'[]',
+			'[null]',
+			JSON.stringify([{ task: 'unknown', question: 'q' }]),
+			JSON.stringify([{ task: 'noul', question: '  ' }]),
+			JSON.stringify([{ task: 'choice', question: 'q', criteria: ['only-one'] }]),
+			JSON.stringify([
+				{
+					task: 'choice',
+					question: 'q',
+					criteria: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11'],
+				},
+			]),
+			JSON.stringify([{ task: 'choice', question: 'q', criteria: ['Dup', ' Dup '] }]),
+			JSON.stringify([{ task: 'choice', question: 'q', criteria: { a: '', b: null } }]),
+			JSON.stringify([{ task: 'choice', question: 'q', criteria: { a: 'x', ' a ': 'y' } }]),
+			JSON.stringify([{ task: 'choice', question: 'q', criteria: { onlyOne: 'x' } }]),
+			JSON.stringify([
+				{ task: 'choice', question: 'q', criteria: ['A', 'B'], scoreValues: [1, 2] },
+			]),
+			JSON.stringify([{ task: 'noul', question: 'q', criteria: null }]),
+			JSON.stringify([{ task: 'noul', question: 'q', criteria: [0, 2] }]),
+			JSON.stringify([{ task: 'noul', question: 'q', criteria: { true: 'Yes' } }]),
+			JSON.stringify([{ task: 'noul', question: 'q', criteria: { true: 'Yes', false: ' ' } }]),
+			JSON.stringify([{ task: 'noul', question: 'q', scoreValues: [0, 1] }]),
+			JSON.stringify([{ task: 'score', question: 'q' }]),
+			JSON.stringify([{ task: 'score', question: 'q', criteria: ['only-one'] }]),
+			JSON.stringify([
+				{
+					task: 'score',
+					question: 'q',
+					criteria: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11'],
+				},
+			]),
+			JSON.stringify([{ task: 'score', question: 'q', criteria: ['Low', 'Low'] }]),
+			JSON.stringify([{ task: 'score', question: 'q', criteria: ['Low', ' '] }]),
+			JSON.stringify([
+				{ task: 'score', question: 'q', criteria: ['Low', 'High'], scoreValues: [1, 2, 3] },
+			]),
+			JSON.stringify([
+				{ task: 'score', question: 'q', criteria: ['Low', 'High'], scoreValues: [2, 2] },
+			]),
+			JSON.stringify([
+				{ task: 'score', question: 'q', criteria: ['Low', 'High'], scoreValues: [5, 1] },
+			]),
+		]
+		for (const rawCase of invalidDecisionCases) {
+			let caught: unknown
+			try {
+				parseAudioDecisionQueries(rawCase)
+			} catch (err) {
+				caught = err
+			}
+			expect(caught).toBeInstanceOf(WorkerHttpError)
+			expect((caught as WorkerHttpError).httpStatus).toBe(400)
+			expect((caught as WorkerHttpError).code).toBe('invalid_queries')
+		}
 
 		const jevSpec = findCatalogSpecByAssetId('mlx-qwen-audio-3.1-jev-4bit')
 		expect(jevSpec?.runtime.id).toBe('mlx-audio-jev')
@@ -541,6 +609,16 @@ describe('Drivers, capability helpers, and host memory parsers', () => {
 			if (String(url).endsWith('/internal/unload')) return new Response(null, { status: 204 })
 			expect(String(url)).toContain('/v1/audio/decisions')
 			expect(init?.method).toBe('POST')
+			const sentForm = init?.body as FormData
+			const sentQueries = JSON.parse(String(sentForm.get('queries'))) as Array<
+				Record<string, unknown>
+			>
+			expect(sentQueries[5]?.criteria).toEqual(['Low', 'Medium', 'High'])
+			expect(sentQueries[5]?.scoreValues).toEqual([1, 2, 3])
+			expect(sentQueries[3]?.criteria).toEqual({
+				true: 'Speaker sounds urgent',
+				false: 'Speaker sounds relaxed',
+			})
 			return new Response(
 				JSON.stringify({
 					task: 'audio_decision',

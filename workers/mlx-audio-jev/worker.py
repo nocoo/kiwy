@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 import gc
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -16,6 +17,8 @@ import wave
 
 MAX_DURATION_SEC = 30.0
 VALID_TASKS = frozenset({"choice", "noul", "score"})
+MIN_CRITERIA = 2
+MAX_CRITERIA = 10
 
 
 class JevHttpError(Exception):
@@ -109,6 +112,127 @@ def probe_audio_duration_sec(audio_path: str) -> float | None:
     return None
 
 
+def _parse_ordered_string_criteria(raw: Any, idx: int, task: str) -> list[str]:
+    if not isinstance(raw, list) or not MIN_CRITERIA <= len(raw) <= MAX_CRITERIA:
+        raise JevHttpError(
+            400,
+            "invalid_queries",
+            f"queries[{idx}].criteria must contain {MIN_CRITERIA}-{MAX_CRITERIA} ordered non-empty strings for {task} task.",
+        )
+    trimmed: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, str) or not item.strip():
+            raise JevHttpError(
+                400,
+                "invalid_queries",
+                f"queries[{idx}].criteria must contain {MIN_CRITERIA}-{MAX_CRITERIA} distinct non-empty strings for {task} task.",
+            )
+        val = item.strip()
+        if val in seen:
+            raise JevHttpError(
+                400,
+                "invalid_queries",
+                f"queries[{idx}].criteria entries must be distinct for {task} task.",
+            )
+        seen.add(val)
+        trimmed.append(val)
+    return trimmed
+
+
+def _parse_choice_criteria(raw: Any, idx: int) -> list[str] | dict[str, str | None]:
+    if isinstance(raw, list):
+        return _parse_ordered_string_criteria(raw, idx, "choice")
+    if not isinstance(raw, dict):
+        raise JevHttpError(
+            400,
+            "invalid_queries",
+            f"queries[{idx}].criteria must be {MIN_CRITERIA}-{MAX_CRITERIA} distinct non-empty strings or an option map.",
+        )
+    if not MIN_CRITERIA <= len(raw) <= MAX_CRITERIA:
+        raise JevHttpError(
+            400,
+            "invalid_queries",
+            f"queries[{idx}].criteria must contain {MIN_CRITERIA}-{MAX_CRITERIA} option keys.",
+        )
+    out: dict[str, str | None] = {}
+    for raw_key, raw_val in raw.items():
+        if not isinstance(raw_key, str) or not raw_key.strip():
+            raise JevHttpError(
+                400,
+                "invalid_queries",
+                f"queries[{idx}].criteria keys must be non-empty strings.",
+            )
+        key = raw_key.strip()
+        if key in out:
+            raise JevHttpError(
+                400,
+                "invalid_queries",
+                f"queries[{idx}].criteria keys must be distinct.",
+            )
+        if raw_val is None:
+            out[key] = None
+        elif isinstance(raw_val, str) and raw_val.strip():
+            out[key] = raw_val.strip()
+        else:
+            raise JevHttpError(
+                400,
+                "invalid_queries",
+                f"queries[{idx}].criteria[{key!r}] must be a non-empty string or null.",
+            )
+    return out
+
+
+def _parse_noul_criteria(raw: Any, idx: int) -> list[int] | dict[str, str]:
+    if isinstance(raw, list):
+        if (
+            len(raw) == 2
+            and not any(isinstance(x, bool) for x in raw)
+            and raw == [0, 1]
+        ):
+            return [0, 1]
+        raise JevHttpError(
+            400,
+            "invalid_queries",
+            f"queries[{idx}].criteria for noul task must be [0, 1] or a true/false description object.",
+        )
+    if isinstance(raw, dict) and set(raw.keys()) == {"true", "false"}:
+        t_val = raw.get("true")
+        f_val = raw.get("false")
+        if isinstance(t_val, str) and t_val.strip() and isinstance(f_val, str) and f_val.strip():
+            return {"true": t_val.strip(), "false": f_val.strip()}
+    raise JevHttpError(
+        400,
+        "invalid_queries",
+        f"queries[{idx}].criteria for noul task must be [0, 1] or a true/false description object.",
+    )
+
+
+def _parse_score_values(raw: Any, expected_len: int, idx: int) -> list[int | float]:
+    if not isinstance(raw, list) or len(raw) != expected_len:
+        raise JevHttpError(
+            400,
+            "invalid_queries",
+            f"queries[{idx}].scoreValues must contain one number per score criteria level ({expected_len}).",
+        )
+    out: list[int | float] = []
+    for k, val in enumerate(raw):
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+            raise JevHttpError(
+                400,
+                "invalid_queries",
+                f"queries[{idx}].scoreValues must contain finite numbers.",
+            )
+        if k > 0 and not (out[k - 1] < val):
+            raise JevHttpError(
+                400,
+                "invalid_queries",
+                f"queries[{idx}].scoreValues must be strictly increasing.",
+            )
+        out.append(val)
+    return out
+
+
 def parse_queries_json(queries_raw: str) -> list[dict[str, Any]]:
     try:
         parsed = json.loads(queries_raw)
@@ -123,47 +247,40 @@ def parse_queries_json(queries_raw: str) -> list[dict[str, Any]]:
     for idx, item in enumerate(parsed):
         if not isinstance(item, dict):
             raise JevHttpError(400, "invalid_queries", f"queries[{idx}] must be an object.")
-        task = str(item.get("task") or "").strip().lower()
+        task_raw = item.get("task")
+        task = task_raw.strip().lower() if isinstance(task_raw, str) else ""
         if task not in VALID_TASKS:
             raise JevHttpError(
                 400,
                 "invalid_queries",
                 f"queries[{idx}].task must be one of choice, noul, score.",
             )
-        question = str(item.get("question") or "").strip()
+        question_raw = item.get("question")
+        question = question_raw.strip() if isinstance(question_raw, str) else ""
         if not question:
             raise JevHttpError(
                 400, "invalid_queries", f"queries[{idx}].question must be a non-empty string."
             )
-        qid = str(item.get("id") or f"q{idx + 1}").strip() or f"q{idx + 1}"
+        if task != "score" and "scoreValues" in item:
+            raise JevHttpError(
+                400,
+                "invalid_queries",
+                f"queries[{idx}].scoreValues is only supported for score task.",
+            )
+        id_raw = item.get("id")
+        qid = id_raw.strip() if isinstance(id_raw, str) and id_raw.strip() else f"q{idx + 1}"
         entry: dict[str, Any] = {"id": qid, "task": task, "question": question}
 
         if task == "choice":
-            criteria = item.get("criteria")
-            if (
-                not isinstance(criteria, list)
-                or len(criteria) < 2
-                or not all(isinstance(c, str) and c.strip() for c in criteria)
-            ):
-                raise JevHttpError(
-                    400,
-                    "invalid_queries",
-                    f"queries[{idx}].criteria must contain at least 2 non-empty strings for choice task.",
-                )
-            entry["criteria"] = [c.strip() for c in criteria]
-        elif task == "score" and item.get("scoreValues") is not None:
-            vals = item.get("scoreValues")
-            if (
-                not isinstance(vals, list)
-                or len(vals) == 0
-                or not all(isinstance(v, (int, float)) for v in vals)
-            ):
-                raise JevHttpError(
-                    400,
-                    "invalid_queries",
-                    f"queries[{idx}].scoreValues must be a non-empty numeric array.",
-                )
-            entry["scoreValues"] = [float(v) for v in vals]
+            entry["criteria"] = _parse_choice_criteria(item.get("criteria"), idx)
+        elif task == "noul":
+            if "criteria" in item:
+                entry["criteria"] = _parse_noul_criteria(item["criteria"], idx)
+        else:
+            criteria = _parse_ordered_string_criteria(item.get("criteria"), idx, "score")
+            entry["criteria"] = criteria
+            if "scoreValues" in item:
+                entry["scoreValues"] = _parse_score_values(item["scoreValues"], len(criteria), idx)
 
         validated.append(entry)
     return validated
@@ -232,7 +349,7 @@ def _normalize_single_answer(query: dict[str, Any], raw_resp: dict[str, Any]) ->
     elif task == "noul":
         out["noul"] = round(float(ans.get("noul", 0.0)), 6)
     elif task == "score":
-        raw_score = ans.get("score", ans.get("expected_score", 0.0))
+        raw_score = ans.get("mapped_score", ans.get("score", ans.get("expected_score", 0.0)))
         out["score"] = round(float(raw_score), 6)
         raw_probs = ans.get("probabilities")
         if isinstance(raw_probs, dict):

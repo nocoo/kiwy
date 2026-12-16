@@ -332,6 +332,160 @@ export function parseAlignmentUnits(raw: string): string[] {
 }
 
 const VALID_DECISION_TASKS = new Set(['choice', 'noul', 'score'])
+const MIN_DECISION_CRITERIA = 2
+const MAX_DECISION_CRITERIA = 10
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+	return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function parseOrderedStringCriteria(raw: unknown, index: number, task: string): string[] {
+	if (
+		!Array.isArray(raw) ||
+		raw.length < MIN_DECISION_CRITERIA ||
+		raw.length > MAX_DECISION_CRITERIA
+	) {
+		throw new WorkerHttpError(
+			400,
+			'invalid_queries',
+			`queries[${index}].criteria must contain ${MIN_DECISION_CRITERIA}-${MAX_DECISION_CRITERIA} ordered non-empty strings for ${task} task`,
+		)
+	}
+	const trimmed: string[] = []
+	const seen = new Set<string>()
+	for (const item of raw) {
+		if (typeof item !== 'string' || !item.trim()) {
+			throw new WorkerHttpError(
+				400,
+				'invalid_queries',
+				`queries[${index}].criteria must contain ${MIN_DECISION_CRITERIA}-${MAX_DECISION_CRITERIA} distinct non-empty strings for ${task} task`,
+			)
+		}
+		const val = item.trim()
+		if (seen.has(val)) {
+			throw new WorkerHttpError(
+				400,
+				'invalid_queries',
+				`queries[${index}].criteria entries must be distinct for ${task} task`,
+			)
+		}
+		seen.add(val)
+		trimmed.push(val)
+	}
+	return trimmed
+}
+
+function parseChoiceCriteria(
+	raw: unknown,
+	index: number,
+): string[] | Record<string, string | null> {
+	if (Array.isArray(raw)) {
+		return parseOrderedStringCriteria(raw, index, 'choice')
+	}
+	if (!isPlainRecord(raw)) {
+		throw new WorkerHttpError(
+			400,
+			'invalid_queries',
+			`queries[${index}].criteria must be ${MIN_DECISION_CRITERIA}-${MAX_DECISION_CRITERIA} distinct non-empty strings or an option map`,
+		)
+	}
+	const entries = Object.entries(raw)
+	if (entries.length < MIN_DECISION_CRITERIA || entries.length > MAX_DECISION_CRITERIA) {
+		throw new WorkerHttpError(
+			400,
+			'invalid_queries',
+			`queries[${index}].criteria must contain ${MIN_DECISION_CRITERIA}-${MAX_DECISION_CRITERIA} option keys`,
+		)
+	}
+	const out: Record<string, string | null> = {}
+	for (const [rawKey, rawVal] of entries) {
+		const key = rawKey.trim()
+		if (!key || Object.hasOwn(out, key)) {
+			throw new WorkerHttpError(
+				400,
+				'invalid_queries',
+				`queries[${index}].criteria must map distinct non-empty option keys to descriptions or null`,
+			)
+		}
+		if (rawVal !== null && (typeof rawVal !== 'string' || !rawVal.trim())) {
+			throw new WorkerHttpError(
+				400,
+				'invalid_queries',
+				`queries[${index}].criteria[${JSON.stringify(key)}] must be a non-empty string or null`,
+			)
+		}
+		Object.defineProperty(out, key, {
+			value: rawVal === null ? null : rawVal.trim(),
+			enumerable: true,
+			configurable: true,
+			writable: true,
+		})
+	}
+	return out
+}
+
+function parseNoulCriteria(raw: unknown, index: number): [number, number] | Record<string, string> {
+	if (Array.isArray(raw)) {
+		if (raw.length === 2 && raw[0] === 0 && raw[1] === 1) {
+			return [0, 1]
+		}
+		throw new WorkerHttpError(
+			400,
+			'invalid_queries',
+			`queries[${index}].criteria for noul task must be [0, 1] or a true/false description object`,
+		)
+	}
+	if (isPlainRecord(raw)) {
+		const keys = Object.keys(raw)
+		if (
+			keys.length === 2 &&
+			Object.hasOwn(raw, 'true') &&
+			Object.hasOwn(raw, 'false') &&
+			typeof raw.true === 'string' &&
+			raw.true.trim().length > 0 &&
+			typeof raw.false === 'string' &&
+			raw.false.trim().length > 0
+		) {
+			return { true: raw.true.trim(), false: raw.false.trim() }
+		}
+	}
+	throw new WorkerHttpError(
+		400,
+		'invalid_queries',
+		`queries[${index}].criteria for noul task must be [0, 1] or a true/false description object`,
+	)
+}
+
+function parseScoreValues(raw: unknown, expectedLength: number, index: number): number[] {
+	if (!Array.isArray(raw) || raw.length !== expectedLength) {
+		throw new WorkerHttpError(
+			400,
+			'invalid_queries',
+			`queries[${index}].scoreValues must contain one number per score criteria level (${expectedLength})`,
+		)
+	}
+	const out: number[] = []
+	for (let k = 0; k < raw.length; k += 1) {
+		const v = raw[k]
+		if (typeof v !== 'number' || !Number.isFinite(v)) {
+			throw new WorkerHttpError(
+				400,
+				'invalid_queries',
+				`queries[${index}].scoreValues must contain finite numbers`,
+			)
+		}
+		const prev = out[k - 1]
+		if (prev !== undefined && !(prev < v)) {
+			throw new WorkerHttpError(
+				400,
+				'invalid_queries',
+				`queries[${index}].scoreValues must be strictly increasing`,
+			)
+		}
+		out.push(v)
+	}
+	return out
+}
 
 export function parseAudioDecisionQueries(raw: string): AudioDecisionQuery[] {
 	let parsed: unknown
@@ -346,11 +500,10 @@ export function parseAudioDecisionQueries(raw: string): AudioDecisionQuery[] {
 	const out: AudioDecisionQuery[] = []
 	for (let i = 0; i < parsed.length; i += 1) {
 		const item = parsed[i]
-		if (!item || typeof item !== 'object' || Array.isArray(item)) {
+		if (!isPlainRecord(item)) {
 			throw new WorkerHttpError(400, 'invalid_queries', `queries[${i}] must be an object`)
 		}
-		const rec = item as Record<string, unknown>
-		const task = typeof rec.task === 'string' ? rec.task.trim().toLowerCase() : ''
+		const task = typeof item.task === 'string' ? item.task.trim().toLowerCase() : ''
 		if (!VALID_DECISION_TASKS.has(task)) {
 			throw new WorkerHttpError(
 				400,
@@ -358,7 +511,7 @@ export function parseAudioDecisionQueries(raw: string): AudioDecisionQuery[] {
 				`queries[${i}].task must be choice, noul, or score`,
 			)
 		}
-		const question = typeof rec.question === 'string' ? rec.question.trim() : ''
+		const question = typeof item.question === 'string' ? item.question.trim() : ''
 		if (!question) {
 			throw new WorkerHttpError(
 				400,
@@ -366,40 +519,31 @@ export function parseAudioDecisionQueries(raw: string): AudioDecisionQuery[] {
 				`queries[${i}].question must be a non-empty string`,
 			)
 		}
-		const id = typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : `q${i + 1}`
+		if (task !== 'score' && item.scoreValues !== undefined) {
+			throw new WorkerHttpError(
+				400,
+				'invalid_queries',
+				`queries[${i}].scoreValues is only supported for score task`,
+			)
+		}
+		const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `q${i + 1}`
 		const query: AudioDecisionQuery = {
 			id,
 			task: task as AudioDecisionQuery['task'],
 			question,
 		}
 		if (task === 'choice') {
-			const criteria = rec.criteria
-			if (
-				!Array.isArray(criteria) ||
-				criteria.length < 2 ||
-				!criteria.every((c) => typeof c === 'string' && c.trim().length > 0)
-			) {
-				throw new WorkerHttpError(
-					400,
-					'invalid_queries',
-					`queries[${i}].criteria must contain at least 2 non-empty strings`,
-				)
+			query.criteria = parseChoiceCriteria(item.criteria, i)
+		} else if (task === 'noul') {
+			if (item.criteria !== undefined) {
+				query.criteria = parseNoulCriteria(item.criteria, i)
 			}
-			query.criteria = criteria.map((c) => String(c).trim())
-		} else if (task === 'score' && rec.scoreValues !== undefined) {
-			const vals = rec.scoreValues
-			if (
-				!Array.isArray(vals) ||
-				vals.length === 0 ||
-				!vals.every((v) => typeof v === 'number' && Number.isFinite(v))
-			) {
-				throw new WorkerHttpError(
-					400,
-					'invalid_queries',
-					`queries[${i}].scoreValues must be a non-empty numeric array`,
-				)
+		} else {
+			const criteria = parseOrderedStringCriteria(item.criteria, i, 'score')
+			query.criteria = criteria
+			if (item.scoreValues !== undefined) {
+				query.scoreValues = parseScoreValues(item.scoreValues, criteria.length, i)
 			}
-			query.scoreValues = vals
 		}
 		out.push(query)
 	}

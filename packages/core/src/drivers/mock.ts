@@ -230,11 +230,15 @@ export class MockRuntimeDriver implements RuntimeDriver {
 		const results: AudioDecisionAnswer[] = req.queries.map((q, idx) => {
 			const id = q.id || `q${idx + 1}`
 			if (q.task === 'choice') {
-				const criteria = q.criteria ?? ['Option A', 'Option B']
-				const chosen = criteria[0] ?? 'Option A'
+				const keys = Array.isArray(q.criteria)
+					? q.criteria.map(String)
+					: q.criteria && typeof q.criteria === 'object'
+						? Object.keys(q.criteria)
+						: ['Option A', 'Option B']
+				const chosen = keys[0] ?? 'Option A'
 				const probs: Record<string, number> = {}
-				const restProb = criteria.length > 1 ? Number((0.08 / (criteria.length - 1)).toFixed(4)) : 0
-				for (const opt of criteria) {
+				const restProb = keys.length > 1 ? Number((0.08 / (keys.length - 1)).toFixed(4)) : 0
+				for (const opt of keys) {
 					probs[opt] = opt === chosen ? 0.92 : restProb
 				}
 				return { id, task: 'choice', choice: chosen, probabilities: probs }
@@ -242,8 +246,9 @@ export class MockRuntimeDriver implements RuntimeDriver {
 			if (q.task === 'noul') {
 				return { id, task: 'noul', noul: 0.06 }
 			}
-			const scoreVals = q.scoreValues ?? [1, 2, 3, 4, 5]
-			const mid = scoreVals[Math.floor(scoreVals.length / 2)] ?? 3
+			const levelCount = Array.isArray(q.criteria) ? q.criteria.length : 5
+			const scoreVals = q.scoreValues ?? Array.from({ length: levelCount }, (_, k) => k)
+			const mid = scoreVals[Math.floor(scoreVals.length / 2)] ?? 0
 			return { id, task: 'score', score: mid }
 		})
 

@@ -360,11 +360,13 @@ export interface AlignmentResponse {
 
 export type AudioDecisionTaskKind = 'choice' | 'noul' | 'score'
 
+export type AudioDecisionCriteria = string[] | number[] | Record<string, string | null>
+
 export interface AudioDecisionQuery {
 	id?: string
 	task: AudioDecisionTaskKind
 	question: string
-	criteria?: string[]
+	criteria?: AudioDecisionCriteria
 	scoreValues?: number[]
 }
 

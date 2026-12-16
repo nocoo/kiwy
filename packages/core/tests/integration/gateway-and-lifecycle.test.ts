@@ -303,14 +303,33 @@ describe('L3 Integration: live Bun loopback server, OpenAI /v1/*, and zero path 
 		const forbidden = getForbiddenHostRoots(running.app.paths)
 		const wav = createSyntheticWav({ durationMs: 1200, sampleRate: 16000 })
 
-		// Audio Decision batch queries
+		// Audio Decision batch queries (choice array & map, noul default & map, score with criteria & scoreValues)
 		const decForm = new FormData()
 		decForm.append('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'turn.wav')
 		decForm.append(
 			'queries',
 			JSON.stringify([
 				{ id: 'emotion', task: 'choice', question: 'Emotion?', criteria: ['Neutral', 'Happy'] },
+				{
+					id: 'intent',
+					task: 'choice',
+					question: 'Intent?',
+					criteria: { ask: 'Asking a question', inform: null },
+				},
 				{ id: 'conflict', task: 'noul', question: 'Any conflict?' },
+				{
+					id: 'urgency',
+					task: 'noul',
+					question: 'Is it urgent?',
+					criteria: { true: 'Speaker sounds urgent', false: 'Speaker sounds calm' },
+				},
+				{
+					id: 'clarity',
+					task: 'score',
+					question: 'Clarity?',
+					criteria: ['Low', 'Medium', 'High'],
+					scoreValues: [1, 2, 3],
+				},
 			]),
 		)
 		const decRes = await fetch(`${running.baseUrl}/v1/audio/decisions`, {
@@ -323,13 +342,60 @@ describe('L3 Integration: live Bun loopback server, OpenAI /v1/*, and zero path 
 		const decJson = (await decRes.json()) as {
 			task: string
 			model: string
-			results: Array<{ id: string; task: string; choice?: string; noul?: number }>
+			results: Array<{ id: string; task: string; choice?: string; noul?: number; score?: number }>
 		}
 		expect(decJson.task).toBe('audio_decision')
-		expect(decJson.results.length).toBe(2)
+		expect(decJson.results.length).toBe(5)
 		expect(decJson.results[0]?.choice).toBe('Neutral')
-		expect(typeof decJson.results[1]?.noul).toBe('number')
+		expect(decJson.results[1]?.choice).toBe('ask')
+		expect(typeof decJson.results[2]?.noul).toBe('number')
+		expect(typeof decJson.results[3]?.noul).toBe('number')
+		expect(decJson.results[4]?.score).toBe(2)
 		expect(containsHostPathLeak(decJson, forbidden)).toBe(false)
+
+		const invalidScoreForm = new FormData()
+		invalidScoreForm.append(
+			'file',
+			new Blob([new Uint8Array(wav)], { type: 'audio/wav' }),
+			'turn.wav',
+		)
+		invalidScoreForm.append(
+			'queries',
+			JSON.stringify([{ id: 'clarity', task: 'score', question: 'Clarity?' }]),
+		)
+		const invalidScoreRes = await fetch(`${running.baseUrl}/v1/audio/decisions`, {
+			method: 'POST',
+			body: invalidScoreForm,
+		})
+		expect(invalidScoreRes.status).toBe(400)
+		const invalidScoreJson = (await invalidScoreRes.json()) as { error: { code: string } }
+		expect(invalidScoreJson.error.code).toBe('invalid_queries')
+
+		const mismatchScoreForm = new FormData()
+		mismatchScoreForm.append(
+			'file',
+			new Blob([new Uint8Array(wav)], { type: 'audio/wav' }),
+			'turn.wav',
+		)
+		mismatchScoreForm.append(
+			'queries',
+			JSON.stringify([
+				{
+					id: 'clarity',
+					task: 'score',
+					question: 'Clarity?',
+					criteria: ['Low', 'High'],
+					scoreValues: [1, 2, 3],
+				},
+			]),
+		)
+		const mismatchScoreRes = await fetch(`${running.baseUrl}/v1/audio/decisions`, {
+			method: 'POST',
+			body: mismatchScoreForm,
+		})
+		expect(mismatchScoreRes.status).toBe(400)
+		const mismatchScoreJson = (await mismatchScoreRes.json()) as { error: { code: string } }
+		expect(mismatchScoreJson.error.code).toBe('invalid_queries')
 
 		// Batch Diarization
 		const diarForm = new FormData()

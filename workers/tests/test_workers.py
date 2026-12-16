@@ -426,29 +426,55 @@ class StandardizedWorkersTest(unittest.TestCase):
         self.assertEqual(args.port, 18185)
         self.assertEqual(args.max_duration_sec, 30.0)
 
+        seen_calls: list[dict[str, object]] = []
+
         class FakeJevModel:
-            def predict(self, *, audio: str, task: str, question: str, criteria=None, score_values=None):
+            def predict(
+                self, *, audio: str, task: str, question: str, criteria=None, score_values=None
+            ):
                 assert audio == "/tmp/clip.wav"
+                seen_calls.append(
+                    {
+                        "task": task,
+                        "question": question,
+                        "criteria": criteria,
+                        "score_values": score_values,
+                    }
+                )
                 if task == "choice":
+                    keys = list(criteria.keys()) if isinstance(criteria, dict) else list(criteria)
                     return {
                         "answers": {
                             "q1": {
-                                "choice": criteria[0],
-                                "probabilities": {criteria[0]: 0.91, criteria[1]: 0.09},
+                                "choice": keys[0],
+                                "probabilities": {keys[0]: 0.91, keys[1]: 0.09},
                             }
                         }
                     }
                 if task == "noul":
                     return {"answers": {"q1": {"noul": 0.12}}}
-                return {"answers": {"q1": {"score": 4.2, "probabilities": {"4": 0.8}}}}
+                if score_values is not None:
+                    return {
+                        "answers": {
+                            "q1": {
+                                "score": 3.2,
+                                "mapped_score": 4.2,
+                                "probabilities": {"3": 0.8, "4": 0.2},
+                            }
+                        }
+                    }
+                return {"answers": {"q1": {"score": 1.4, "probabilities": {"1": 0.6, "2": 0.4}}}}
 
         state = mod.MlxAudioJevState(weight_dir="/tmp/jev", model_id="qwen-audio-3.1-jev-4bit")
         self.assertEqual(state.health_payload()["loadedModels"], [])
 
         queries = (
             '[{"id":"emotion","task":"choice","question":"Tone?","criteria":["Calm","Angry"]},'
+            '{"id":"intent","task":"choice","question":"Intent?","criteria":{"ask":"Asking","inform":null}},'
             '{"id":"conflict","task":"noul","question":"Arguing?"},'
-            '{"id":"quality","task":"score","question":"Clarity?","scoreValues":[1,2,3,4,5]}]'
+            '{"id":"urgency","task":"noul","question":"Urgent?","criteria":{"true":"Urgent","false":"Relaxed"}},'
+            '{"id":"quality","task":"score","question":"Clarity?","criteria":["Unintelligible","Muffled","Acceptable","Clear","Crisp"],"scoreValues":[1,2,3,4,5]},'
+            '{"id":"pace","task":"score","question":"Pace?","criteria":["Slow","Medium","Fast"]}]'
         )
         payload, decode_ms = mod.decide_audio(
             state,
@@ -460,10 +486,23 @@ class StandardizedWorkersTest(unittest.TestCase):
         self.assertGreaterEqual(decode_ms, 0.0)
         self.assertEqual(payload["task"], "audio_decision")
         self.assertEqual(payload["duration"], 4.5)
-        self.assertEqual(len(payload["results"]), 3)
+        self.assertEqual(len(payload["results"]), 6)
         self.assertEqual(payload["results"][0]["choice"], "Calm")
-        self.assertAlmostEqual(payload["results"][1]["noul"], 0.12)
-        self.assertAlmostEqual(payload["results"][2]["score"], 4.2)
+        self.assertEqual(payload["results"][1]["choice"], "ask")
+        self.assertAlmostEqual(payload["results"][2]["noul"], 0.12)
+        self.assertAlmostEqual(payload["results"][3]["noul"], 0.12)
+        self.assertAlmostEqual(payload["results"][4]["score"], 4.2)
+        self.assertAlmostEqual(payload["results"][5]["score"], 1.4)
+        self.assertEqual(seen_calls[1]["criteria"], {"ask": "Asking", "inform": None})
+        self.assertIsNone(seen_calls[2]["criteria"])
+        self.assertEqual(seen_calls[3]["criteria"], {"true": "Urgent", "false": "Relaxed"})
+        self.assertEqual(
+            seen_calls[4]["criteria"],
+            ["Unintelligible", "Muffled", "Acceptable", "Clear", "Crisp"],
+        )
+        self.assertEqual(seen_calls[4]["score_values"], [1, 2, 3, 4, 5])
+        self.assertEqual(seen_calls[5]["criteria"], ["Slow", "Medium", "Fast"])
+        self.assertIsNone(seen_calls[5]["score_values"])
         self.assertEqual(state.health_payload()["loadedModels"], ["qwen-audio-3.1-jev-4bit"])
 
         with self.assertRaises(mod.JevHttpError) as too_long:
@@ -477,9 +516,28 @@ class StandardizedWorkersTest(unittest.TestCase):
         self.assertEqual(too_long.exception.status_code, 400)
         self.assertEqual(too_long.exception.code, "audio_too_long")
 
-        with self.assertRaises(mod.JevHttpError) as bad_q:
-            mod.parse_queries_json('[{"task":"choice","question":"Tone?","criteria":["only-one"]}]')
-        self.assertEqual(bad_q.exception.code, "invalid_queries")
+        invalid_queries = [
+            '[{"task":"choice","question":"Tone?","criteria":["only-one"]}]',
+            '[{"task":"choice","question":"Tone?","criteria":["A","A"]}]',
+            '[{"task":"choice","question":"Tone?","criteria":{"a":"","b":null}}]',
+            '[{"task":"choice","question":"Tone?","criteria":["A","B"],"scoreValues":[1,2]}]',
+            '[{"task":"noul","question":"Arguing?","criteria":null}]',
+            '[{"task":"noul","question":"Arguing?","criteria":[0,2]}]',
+            '[{"task":"noul","question":"Arguing?","criteria":{"true":"Yes"}}]',
+            '[{"task":"noul","question":"Arguing?","criteria":{"true":"Yes","false":" "}}]',
+            '[{"task":"score","question":"Clarity?"}]',
+            '[{"task":"score","question":"Clarity?","criteria":["One"]}]',
+            '[{"task":"score","question":"Clarity?","criteria":["1","2","3","4","5","6","7","8","9","10","11"]}]',
+            '[{"task":"score","question":"Clarity?","criteria":["Low","Low"]}]',
+            '[{"task":"score","question":"Clarity?","criteria":["Low","High"],"scoreValues":[1,2,3]}]',
+            '[{"task":"score","question":"Clarity?","criteria":["Low","High"],"scoreValues":[2,2]}]',
+            '[{"task":"score","question":"Clarity?","criteria":["Low","High"],"scoreValues":[true,false]}]',
+        ]
+        for raw in invalid_queries:
+            with self.assertRaises(mod.JevHttpError) as bad_q:
+                mod.parse_queries_json(raw)
+            self.assertEqual(bad_q.exception.status_code, 400)
+            self.assertEqual(bad_q.exception.code, "invalid_queries")
 
         state.unload()
         self.assertEqual(state.loaded_models, {})

@@ -106,10 +106,19 @@ curl -sf -X POST http://127.0.0.1:37070/v1/audio/decisions \
   -H "X-Kiwy-Caller: roso" \
   -F "file=@turn.wav" \
   -F "model=audio-decision/default" \
-  -F 'queries=[{"id":"emotion","task":"choice","question":"Emotion?","criteria":["Neutral","Happy","Frustrated"]},{"id":"conflict","task":"noul","question":"Is there conflict or tension?"}]'
+  -F 'queries=[
+    {"id":"emotion","task":"choice","question":"Emotion?","criteria":["Neutral","Happy","Frustrated"]},
+    {"id":"intent","task":"choice","question":"Intent?","criteria":{"ask":"Asking a question","inform":null}},
+    {"id":"conflict","task":"noul","question":"Is there conflict or tension?","criteria":{"true":"Speakers argue or sound tense","false":"Speakers sound calm and cooperative"}},
+    {"id":"clarity","task":"score","question":"How clear is the speech?","criteria":["Unintelligible","Muffled","Acceptable","Clear","Crisp"],"scoreValues":[1,2,3,4,5]}
+  ]'
 ```
 
 - Logical alias `audio-decision/default` resolves to `qwen-audio-3.1-jev-4bit` (`tasks: ['choice', 'noul', 'score']`, `maxDurationSec: 30`, `supportsBatchQueries: true`).
+- Query `criteria` contract (invalid queries return `400 invalid_queries`):
+  - `choice`: required `criteria` as 2–10 distinct non-empty strings OR an object mapping 2–10 distinct non-empty keys to descriptions (`string | null`).
+  - `noul`: optional `criteria` — omitted / `[0, 1]` (default) OR `{"true":"<non-empty>","false":"<non-empty>"}`.
+  - `score`: required `criteria` as 2–10 distinct non-empty ordered level descriptions (low to high); optional `scoreValues` of strictly increasing finite numbers matching `criteria.length`.
 - Audio longer than `30s` returns `400 audio_too_long` (`maxDurationSec: 30`).
 
 ### 6. Speaker Diarization (`POST /v1/audio/diarization` & `WS /v1/audio/diarization/realtime`)
