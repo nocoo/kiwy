@@ -15,7 +15,6 @@ import {
 	GRID_PROPS,
 	RESPONSIVE_CONTAINER_PROPS,
 	chartTooltipProps,
-	getChartColor,
 } from '@nocoo/basalt/components/chart'
 import { Code } from '@nocoo/basalt/components/code'
 import { Empty } from '@nocoo/basalt/components/empty'
@@ -32,11 +31,15 @@ import {
 	Tooltip,
 	XAxis,
 	YAxis,
+	matchByDataKey,
 } from 'recharts'
 import { CardHeading } from '../components/CardHeading.tsx'
 import { TaskTag } from '../components/StatusBadges.tsx'
 import { WorkspacePageHeader } from '../components/WorkspacePageHeader.tsx'
+import { getDiskSliceColor } from '../viewmodels/chart-palette.state.ts'
 import { buildOverviewViewModel } from '../viewmodels/overview.state.ts'
+
+const MATCH_BY_KEY = matchByDataKey('key')
 
 export function OverviewView({
 	resources,
@@ -145,9 +148,10 @@ export function OverviewView({
 										isAnimationActive
 										animationDuration={450}
 										animationEasing="ease-out"
+										animationMatchBy={MATCH_BY_KEY}
 									>
-										{vm.diskSlices.map((slice, index) => (
-											<Cell key={slice.key} fill={getChartColor(index)} />
+										{vm.diskSlices.map((slice) => (
+											<Cell key={slice.key} fill={getDiskSliceColor(slice.key)} />
 										))}
 									</Bar>
 								</BarChart>

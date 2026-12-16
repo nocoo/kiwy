@@ -7,7 +7,6 @@ import {
 	GRID_PROPS,
 	RESPONSIVE_CONTAINER_PROPS,
 	chartTooltipProps,
-	getChartColor,
 } from '@nocoo/basalt/components/chart'
 import { Empty } from '@nocoo/basalt/components/empty'
 import { LayerCard } from '@nocoo/basalt/components/layer-card'
@@ -34,9 +33,8 @@ import {
 	Terminal,
 	Zap,
 } from '@nocoo/basalt/icons'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
-	Area,
 	Bar,
 	CartesianGrid,
 	Cell,
@@ -49,17 +47,52 @@ import {
 	Tooltip,
 	XAxis,
 	YAxis,
+	matchByDataKey,
 } from 'recharts'
 import { CardHeading } from '../components/CardHeading.tsx'
 import { RuntimeStatusBadge, TaskTag } from '../components/StatusBadges.tsx'
 import { WorkspacePageHeader } from '../components/WorkspacePageHeader.tsx'
 import { formatDriverLabel, formatResidencyLabel } from '../viewmodels/badge-format.state.ts'
+import { NEUTRAL_OTHER_COLOR, getSeriesColor } from '../viewmodels/chart-palette.state.ts'
 import { buildResourcesViewModel, formatTimeHms } from '../viewmodels/resources.state.ts'
 
-const LIVE_CHART_ANIMATION = {
+const MATCH_BY_TS = matchByDataKey('ts')
+const MATCH_BY_KEY = matchByDataKey('key')
+
+const LIVE_TIMELINE_ANIMATION = {
 	isAnimationActive: true,
-	animationDuration: 350,
+	animationDuration: 420,
 	animationEasing: 'ease-out' as const,
+	animationMatchBy: MATCH_BY_TS,
+}
+
+const LIVE_PIE_ANIMATION = {
+	isAnimationActive: true,
+	animationDuration: 420,
+	animationEasing: 'ease-out' as const,
+	animationMatchBy: MATCH_BY_KEY,
+}
+
+const CPU_Y_DOMAIN: [number, (dataMax: number) => number] = [
+	0,
+	(dataMax) => Math.max(20, Math.ceil(dataMax / 10) * 10),
+]
+
+function formatPercentTick(value: unknown): string {
+	return `${value}%`
+}
+
+function formatRssTooltipMb(value: unknown, name: unknown): [string, string] {
+	const num = Number(value ?? 0)
+	return [num >= 1024 ? `${(num / 1024).toFixed(2)} GiB` : `${num.toFixed(1)} MiB`, String(name)]
+}
+
+function formatCpuTooltip(value: unknown, name: unknown): [string, string] {
+	return [`${Number(value ?? 0).toFixed(1)}%`, String(name)]
+}
+
+function formatGbTooltip(value: unknown, name: unknown): [string, string] {
+	return [`${Number(value ?? 0).toFixed(2)} GiB`, String(name)]
 }
 
 export function ResourcesView({
@@ -78,6 +111,7 @@ export function ResourcesView({
 }) {
 	const [livePolling, setLivePolling] = useState(true)
 	const [selectedRuntimeId, setSelectedRuntimeId] = useState<string>('')
+	const liveCpuByTsRef = useRef<Map<string, Record<string, number>>>(new Map())
 
 	useEffect(() => {
 		void onPollTelemetry()
@@ -88,17 +122,30 @@ export function ResourcesView({
 		return () => window.clearInterval(timer)
 	}, [livePolling, onPollTelemetry])
 
-	const vm = buildResourcesViewModel(telemetry)
+	if (telemetry) {
+		const latestTs = telemetry.series[telemetry.series.length - 1]?.ts ?? telemetry.sampledAt
+		const cpuSnapshot: Record<string, number> = {}
+		for (const rt of telemetry.runtimes) {
+			if (rt.status !== 'stopped') {
+				cpuSnapshot[rt.runtimeId] = Number(rt.cpuPercent.toFixed(1))
+			}
+		}
+		const map = liveCpuByTsRef.current
+		map.set(latestTs, cpuSnapshot)
+		if (telemetry.sampledAt !== latestTs) {
+			map.set(telemetry.sampledAt, cpuSnapshot)
+		}
+		if (map.size > 120) {
+			const oldestKey = map.keys().next().value
+			if (oldestKey !== undefined) map.delete(oldestKey)
+		}
+	}
+
+	const vm = buildResourcesViewModel(telemetry, Date.now(), liveCpuByTsRef.current)
 	const inspectedRow =
 		vm.runtimeRows.find((r) => r.runtime.runtimeId === selectedRuntimeId) ??
 		vm.runtimeRows[0] ??
 		null
-	const combinedSeries = vm.memorySeries.map((memRow, idx) => ({
-		...memRow,
-		controlPlaneCpu: vm.cpuSeries[idx]?.controlPlaneCpu ?? 0,
-		workersCpu: vm.cpuSeries[idx]?.workersCpu ?? 0,
-		activeWorkloads: vm.cpuSeries[idx]?.activeWorkloads ?? 0,
-	}))
 
 	return (
 		<>
@@ -157,110 +204,149 @@ export function ResourcesView({
 				/>
 			</StatGrid>
 
-			<LayerCard>
-				<CardHeading
-					title="Live Memory & CPU Telemetry Timeline"
-					description="Shared time axis correlating stacked RSS memory (left axis, area) with model worker CPU% (right axis, bars) and control plane CPU% (right axis, line)."
-				/>
-				<LayerCard.Body>
-					{combinedSeries.length === 0 ? (
-						<Empty size="sm" title="Sampling telemetry…" description="Waiting for first sample." />
-					) : (
-						<ChartFrame ariaLabel="Live memory and CPU telemetry timeline" size="lg">
-							<ResponsiveContainer {...RESPONSIVE_CONTAINER_PROPS}>
-								<ComposedChart
-									data={combinedSeries}
-									margin={{ top: 8, right: 12, left: 4, bottom: 0 }}
-								>
-									<CartesianGrid {...GRID_PROPS} vertical={false} />
-									<XAxis dataKey="time" {...AXIS_CONFIG} />
-									<YAxis
-										yAxisId="mem"
-										{...AXIS_CONFIG}
-										width={56}
-										tickFormatter={(v) =>
-											Number(v) >= 1024 ? `${(Number(v) / 1024).toFixed(1)}G` : `${v}M`
-										}
-									/>
-									<YAxis
-										yAxisId="cpu"
-										orientation="right"
-										{...AXIS_CONFIG}
-										width={44}
-										tickFormatter={(v) => `${v}%`}
-									/>
-									<Tooltip
-										{...chartTooltipProps({ cursor: 'line' })}
-										formatter={(value: unknown, name: unknown) => {
-											const label = String(name)
-											const num = Number(value ?? 0)
-											if (label.includes('CPU')) {
-												return [`${num.toFixed(1)}%`, label]
-											}
-											return [
-												num >= 1024 ? `${(num / 1024).toFixed(2)} GiB` : `${num.toFixed(1)} MiB`,
-												label,
-											]
-										}}
-									/>
-									<Legend wrapperStyle={{ fontSize: 12, paddingTop: 8 }} />
-									<Area
-										yAxisId="mem"
-										type="monotone"
-										dataKey="controlPlaneMb"
-										name="kiwy-control-plane (RSS)"
-										stackId="mem"
-										stroke={getChartColor(0)}
-										fill={getChartColor(0)}
-										fillOpacity={0.2}
-										strokeWidth={2}
-										{...LIVE_CHART_ANIMATION}
-									/>
-									{vm.activeRuntimeSeriesIds.map((rtId, idx) => {
-										const color = getChartColor(idx + 3)
-										return (
-											<Area
-												key={rtId}
-												yAxisId="mem"
-												type="monotone"
-												dataKey={rtId}
-												name={`${rtId} (RSS)`}
-												stackId="mem"
-												stroke={color}
-												fill={color}
-												fillOpacity={0.24}
-												strokeWidth={2}
-												{...LIVE_CHART_ANIMATION}
+			<div className="grid grid-cols-1 gap-basalt-layout-lg xl:grid-cols-3">
+				<LayerCard className="flex flex-col">
+					<CardHeading
+						title="Kiwy Process RSS Distribution"
+						description="Live resident memory split across the control plane and active model workers."
+					/>
+					<LayerCard.Body className="flex flex-1 flex-col justify-between gap-4">
+						{vm.rssSlices.length === 0 ? (
+							<Empty
+								size="sm"
+								title="Sampling telemetry…"
+								description="Waiting for first sample."
+							/>
+						) : (
+							<>
+								<ChartFrame ariaLabel="Kiwy process RSS distribution" size="md">
+									<ResponsiveContainer {...RESPONSIVE_CONTAINER_PROPS}>
+										<PieChart>
+											<Pie
+												data={vm.rssSlices}
+												dataKey="mb"
+												nameKey="label"
+												cx="50%"
+												cy="50%"
+												innerRadius="54%"
+												outerRadius="80%"
+												paddingAngle={2}
+												{...LIVE_PIE_ANIMATION}
+											>
+												{vm.rssSlices.map((slice) => (
+													<Cell key={slice.key} fill={slice.color} />
+												))}
+											</Pie>
+											<Tooltip {...chartTooltipProps()} formatter={formatRssTooltipMb} />
+										</PieChart>
+									</ResponsiveContainer>
+								</ChartFrame>
+								<dl className="space-y-2 border-t border-basalt-border/60 pt-3 text-basalt-xs">
+									{vm.rssSlices.map((slice) => (
+										<div key={slice.key} className="flex items-center justify-between gap-2">
+											<dt className="flex min-w-0 items-center gap-2 text-basalt-muted-foreground">
+												<span
+													className="size-2.5 shrink-0 rounded-full"
+													style={{ backgroundColor: slice.color }}
+												/>
+												<span className="truncate font-mono">{slice.label}</span>
+											</dt>
+											<dd className="shrink-0 font-mono font-medium tabular-nums">
+												{slice.formatted}{' '}
+												<span className="text-basalt-muted-foreground">({slice.percent}%)</span>
+											</dd>
+										</div>
+									))}
+									<div className="flex items-center justify-between gap-2 border-t border-basalt-border/40 pt-2">
+										<dt className="text-basalt-muted-foreground">Total Kiwy RSS</dt>
+										<dd className="font-mono font-medium tabular-nums">
+											{vm.kiwyTotalRssFormatted}
+										</dd>
+									</div>
+								</dl>
+							</>
+						)}
+					</LayerCard.Body>
+				</LayerCard>
+
+				<LayerCard className="flex flex-col xl:col-span-2">
+					<CardHeading
+						title="Live CPU Telemetry Timeline"
+						description="Model worker CPU% stacked per loaded model alongside control plane CPU% on a smooth rolling axis."
+					/>
+					<LayerCard.Body className="flex min-h-0 flex-1 flex-col">
+						{vm.cpuSeries.length === 0 ? (
+							<Empty
+								size="sm"
+								title="Sampling telemetry…"
+								description="Waiting for first sample."
+							/>
+						) : (
+							<ChartFrame
+								ariaLabel="Live CPU telemetry timeline"
+								size="lg"
+								className="min-h-72 flex-1"
+							>
+								<ResponsiveContainer {...RESPONSIVE_CONTAINER_PROPS}>
+									<ComposedChart
+										data={vm.cpuSeries}
+										margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
+									>
+										<CartesianGrid {...GRID_PROPS} vertical={false} />
+										<XAxis dataKey="time" {...AXIS_CONFIG} />
+										<YAxis
+											{...AXIS_CONFIG}
+											width={48}
+											domain={CPU_Y_DOMAIN}
+											tickFormatter={formatPercentTick}
+										/>
+										<Tooltip
+											{...chartTooltipProps({ cursor: 'line' })}
+											formatter={formatCpuTooltip}
+										/>
+										<Legend wrapperStyle={{ fontSize: 12, paddingTop: 8 }} />
+										{vm.workerSeries.map((series) => (
+											<Bar
+												key={series.runtimeId}
+												dataKey={series.runtimeId}
+												name={series.label}
+												stackId="workers"
+												fill={series.color}
+												fillOpacity={0.85}
+												radius={[2, 2, 0, 0]}
+												maxBarSize={16}
+												{...LIVE_TIMELINE_ANIMATION}
 											/>
-										)
-									})}
-									<Bar
-										yAxisId="cpu"
-										dataKey="workersCpu"
-										name="Model Workers CPU%"
-										fill={getChartColor(1)}
-										fillOpacity={0.55}
-										radius={[3, 3, 0, 0]}
-										maxBarSize={14}
-										{...LIVE_CHART_ANIMATION}
-									/>
-									<Line
-										yAxisId="cpu"
-										type="monotone"
-										dataKey="controlPlaneCpu"
-										name="Control Plane CPU%"
-										stroke={getChartColor(2)}
-										strokeWidth={2}
-										dot={false}
-										activeDot={{ r: 4 }}
-										{...LIVE_CHART_ANIMATION}
-									/>
-								</ComposedChart>
-							</ResponsiveContainer>
-						</ChartFrame>
-					)}
-				</LayerCard.Body>
-			</LayerCard>
+										))}
+										{vm.hasUnattributedWorkerCpu && (
+											<Bar
+												dataKey="otherWorkersCpu"
+												name="Prior Workers"
+												stackId="workers"
+												fill={NEUTRAL_OTHER_COLOR}
+												fillOpacity={0.55}
+												radius={[2, 2, 0, 0]}
+												maxBarSize={16}
+												{...LIVE_TIMELINE_ANIMATION}
+											/>
+										)}
+										<Line
+											type="monotone"
+											dataKey="controlPlaneCpu"
+											name="kiwy-control-plane"
+											stroke={getSeriesColor(0)}
+											strokeWidth={2}
+											dot={false}
+											activeDot={{ r: 4 }}
+											{...LIVE_TIMELINE_ANIMATION}
+										/>
+									</ComposedChart>
+								</ResponsiveContainer>
+							</ChartFrame>
+						)}
+					</LayerCard.Body>
+				</LayerCard>
+			</div>
 
 			<div className="grid grid-cols-1 gap-basalt-layout-lg xl:grid-cols-3">
 				<LayerCard>
@@ -282,30 +368,24 @@ export function ResourcesView({
 											innerRadius="54%"
 											outerRadius="80%"
 											paddingAngle={2}
-											{...LIVE_CHART_ANIMATION}
+											{...LIVE_PIE_ANIMATION}
 										>
-											{vm.memorySlices.map((slice, index) => (
-												<Cell key={slice.key} fill={getChartColor(index)} />
+											{vm.memorySlices.map((slice) => (
+												<Cell key={slice.key} fill={slice.color} />
 											))}
 										</Pie>
-										<Tooltip
-											{...chartTooltipProps()}
-											formatter={(value: unknown, name: unknown) => [
-												`${Number(value ?? 0).toFixed(2)} GiB`,
-												String(name),
-											]}
-										/>
+										<Tooltip {...chartTooltipProps()} formatter={formatGbTooltip} />
 									</PieChart>
 								</ResponsiveContainer>
 							</ChartFrame>
 						)}
 						<dl className="space-y-2 border-t border-basalt-border/60 pt-3 text-basalt-xs">
-							{vm.memorySlices.map((slice, index) => (
+							{vm.memorySlices.map((slice) => (
 								<div key={slice.key} className="flex items-center justify-between gap-2">
 									<dt className="flex items-center gap-2 text-basalt-muted-foreground">
 										<span
 											className="size-2.5 shrink-0 rounded-full"
-											style={{ backgroundColor: getChartColor(index) }}
+											style={{ backgroundColor: slice.color }}
 										/>
 										<span>{slice.label}</span>
 									</dt>

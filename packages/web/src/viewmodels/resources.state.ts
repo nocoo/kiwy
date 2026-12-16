@@ -5,6 +5,7 @@ import {
 	formatBytes,
 } from '@kiwy/shared'
 import { type BadgeToneValue, memoryTone, swapUsageTone } from './badge-format.state.ts'
+import { getMemorySliceColor, getSeriesColor } from './chart-palette.state.ts'
 
 export interface MemorySlice {
 	key: 'control_plane' | 'workers' | 'other_host' | 'available'
@@ -13,20 +14,33 @@ export interface MemorySlice {
 	bytes: number
 	formatted: string
 	percent: number
+	color: string
 }
 
-export interface MemorySeriesRow {
-	time: string
-	controlPlaneMb: number
-	workersMb: number
-	[runtimeId: string]: string | number
+export interface RssSlice {
+	key: string
+	label: string
+	mb: number
+	bytes: number
+	formatted: string
+	percent: number
+	color: string
+}
+
+export interface WorkerSeriesDescriptor {
+	runtimeId: string
+	label: string
+	color: string
 }
 
 export interface CpuSeriesRow {
+	ts: string
 	time: string
 	controlPlaneCpu: number
 	workersCpu: number
+	otherWorkersCpu: number
 	activeWorkloads: number
+	[runtimeId: string]: string | number
 }
 
 export interface RuntimeResourceRow {
@@ -47,6 +61,7 @@ export interface ResourcesViewModel {
 	controlPlaneCpuFormatted: string
 	controlPlaneUptimeFormatted: string
 	controlPlanePid: number
+	kiwyTotalRssFormatted: string
 	workersRssFormatted: string
 	workersCpuFormatted: string
 	activeRuntimesCount: number
@@ -60,10 +75,11 @@ export interface ResourcesViewModel {
 	hostCpuCores: number
 	hostLoadAvg1m: number
 	activeWorkloads: ActiveWorkloadSnapshot[]
+	rssSlices: RssSlice[]
 	memorySlices: MemorySlice[]
-	activeRuntimeSeriesIds: string[]
-	memorySeries: MemorySeriesRow[]
+	workerSeries: WorkerSeriesDescriptor[]
 	cpuSeries: CpuSeriesRow[]
+	hasUnattributedWorkerCpu: boolean
 	runtimeRows: RuntimeResourceRow[]
 }
 
@@ -103,6 +119,7 @@ export function formatIdlePolicyLabel(rt: RuntimeTelemetryEntry, nowMs: number):
 export function buildResourcesViewModel(
 	telemetry: SystemTelemetryResponse | null,
 	nowMs = Date.now(),
+	liveCpuByTs?: ReadonlyMap<string, Record<string, number>>,
 ): ResourcesViewModel {
 	if (!telemetry) {
 		return {
@@ -112,6 +129,7 @@ export function buildResourcesViewModel(
 			controlPlaneCpuFormatted: '0.0%',
 			controlPlaneUptimeFormatted: '—',
 			controlPlanePid: 0,
+			kiwyTotalRssFormatted: '0 B',
 			workersRssFormatted: '0 B',
 			workersCpuFormatted: '0.0%',
 			activeRuntimesCount: 0,
@@ -125,10 +143,11 @@ export function buildResourcesViewModel(
 			hostCpuCores: 0,
 			hostLoadAvg1m: 0,
 			activeWorkloads: [],
+			rssSlices: [],
 			memorySlices: [],
-			activeRuntimeSeriesIds: [],
-			memorySeries: [],
+			workerSeries: [],
 			cpuSeries: [],
+			hasUnattributedWorkerCpu: false,
 			runtimeRows: [],
 		}
 	}
@@ -136,6 +155,7 @@ export function buildResourcesViewModel(
 	const { host, controlPlane, runtimes, activeWorkloads, series } = telemetry
 	const activeRuntimes = runtimes.filter((rt) => rt.status !== 'stopped')
 	const workersRssBytes = activeRuntimes.reduce((sum, rt) => sum + rt.rssBytes, 0)
+	const kiwyTotalRssBytes = controlPlane.rssBytes + workersRssBytes
 	const workersCpu = activeRuntimes.reduce((sum, rt) => sum + rt.cpuPercent, 0)
 	const hostMemoryUsedPercent =
 		host.totalMemBytes > 0
@@ -144,8 +164,11 @@ export function buildResourcesViewModel(
 
 	const otherHostBytes = Math.max(0, host.usedMemBytes - controlPlane.rssBytes - workersRssBytes)
 	const toGb = (bytes: number) => Number((bytes / 1024 ** 3).toFixed(2))
+	const toMb = (bytes: number) => Number((bytes / 1024 ** 2).toFixed(1))
 	const toPct = (bytes: number) =>
 		host.totalMemBytes > 0 ? Math.round((bytes / host.totalMemBytes) * 1000) / 10 : 0
+	const toKiwyPct = (bytes: number) =>
+		kiwyTotalRssBytes > 0 ? Math.round((bytes / kiwyTotalRssBytes) * 1000) / 10 : 0
 
 	const memorySlices: MemorySlice[] = [
 		{
@@ -155,6 +178,7 @@ export function buildResourcesViewModel(
 			gb: toGb(workersRssBytes),
 			formatted: formatBytes(workersRssBytes),
 			percent: toPct(workersRssBytes),
+			color: getMemorySliceColor('workers'),
 		},
 		{
 			key: 'control_plane',
@@ -163,6 +187,7 @@ export function buildResourcesViewModel(
 			gb: toGb(controlPlane.rssBytes),
 			formatted: formatBytes(controlPlane.rssBytes),
 			percent: toPct(controlPlane.rssBytes),
+			color: getMemorySliceColor('control_plane'),
 		},
 		{
 			key: 'other_host',
@@ -171,6 +196,7 @@ export function buildResourcesViewModel(
 			gb: toGb(otherHostBytes),
 			formatted: formatBytes(otherHostBytes),
 			percent: toPct(otherHostBytes),
+			color: getMemorySliceColor('other_host'),
 		},
 		{
 			key: 'available',
@@ -179,35 +205,93 @@ export function buildResourcesViewModel(
 			gb: toGb(host.availableMemBytes),
 			formatted: formatBytes(host.availableMemBytes),
 			percent: toPct(host.availableMemBytes),
+			color: getMemorySliceColor('available'),
 		},
 	]
 
+	const runtimeById = new Map(runtimes.map((rt) => [rt.runtimeId, rt]))
 	const runtimeIdsSeen = new Set<string>()
+	for (const rt of activeRuntimes) {
+		runtimeIdsSeen.add(rt.runtimeId)
+	}
 	for (const pt of series) {
 		for (const id of Object.keys(pt.byRuntimeMb)) {
 			runtimeIdsSeen.add(id)
 		}
-	}
-	const activeRuntimeSeriesIds = [...runtimeIdsSeen].sort()
-
-	const memorySeries: MemorySeriesRow[] = series.map((pt) => {
-		const row: MemorySeriesRow = {
-			time: formatTimeHms(pt.ts),
-			controlPlaneMb: pt.controlPlaneRssMb,
-			workersMb: pt.workersRssMb,
+		const cpuMap =
+			(pt as { byRuntimeCpu?: Record<string, number> }).byRuntimeCpu ?? liveCpuByTs?.get(pt.ts)
+		if (cpuMap) {
+			for (const id of Object.keys(cpuMap)) {
+				runtimeIdsSeen.add(id)
+			}
 		}
-		for (const id of activeRuntimeSeriesIds) {
-			row[id] = pt.byRuntimeMb[id] ?? 0
+	}
+	const sortedRuntimeIds = [...runtimeIdsSeen].sort()
+	const workerSeries: WorkerSeriesDescriptor[] = sortedRuntimeIds.map((runtimeId, idx) => {
+		const rt = runtimeById.get(runtimeId)
+		const label = rt && rt.loadedModels.length > 0 ? rt.loadedModels.join(', ') : runtimeId
+		return {
+			runtimeId,
+			label,
+			color: getSeriesColor(idx + 1),
+		}
+	})
+	const seriesByRuntimeId = new Map(workerSeries.map((s) => [s.runtimeId, s]))
+
+	const rssSlices: RssSlice[] = [
+		...activeRuntimes
+			.filter((rt) => rt.rssBytes > 0)
+			.sort((a, b) => b.rssBytes - a.rssBytes || a.runtimeId.localeCompare(b.runtimeId))
+			.map((rt) => {
+				const descriptor = seriesByRuntimeId.get(rt.runtimeId)
+				return {
+					key: rt.runtimeId,
+					label: descriptor?.label ?? rt.runtimeId,
+					bytes: rt.rssBytes,
+					mb: toMb(rt.rssBytes),
+					formatted: formatBytes(rt.rssBytes),
+					percent: toKiwyPct(rt.rssBytes),
+					color: descriptor?.color ?? getSeriesColor(1),
+				}
+			}),
+		{
+			key: 'control_plane',
+			label: 'kiwy-control-plane',
+			bytes: controlPlane.rssBytes,
+			mb: toMb(controlPlane.rssBytes),
+			formatted: formatBytes(controlPlane.rssBytes),
+			percent: toKiwyPct(controlPlane.rssBytes),
+			color: getSeriesColor(0),
+		},
+	]
+
+	let hasUnattributedWorkerCpu = false
+	const cpuSeries: CpuSeriesRow[] = series.map((pt) => {
+		const perRuntime =
+			(pt as { byRuntimeCpu?: Record<string, number> }).byRuntimeCpu ?? liveCpuByTs?.get(pt.ts)
+		const row: CpuSeriesRow = {
+			ts: pt.ts,
+			time: formatTimeHms(pt.ts),
+			controlPlaneCpu: pt.controlPlaneCpuPercent,
+			workersCpu: pt.workersCpuPercent,
+			otherWorkersCpu: 0,
+			activeWorkloads: pt.activeWorkloadsCount,
+		}
+		if (perRuntime) {
+			for (const s of workerSeries) {
+				row[s.runtimeId] = Number((perRuntime[s.runtimeId] ?? 0).toFixed(1))
+			}
+		} else {
+			for (const s of workerSeries) {
+				row[s.runtimeId] = 0
+			}
+			if (pt.workersCpuPercent > 0) {
+				row.otherWorkersCpu = pt.workersCpuPercent
+				hasUnattributedWorkerCpu = true
+			}
 		}
 		return row
 	})
-
-	const cpuSeries: CpuSeriesRow[] = series.map((pt) => ({
-		time: formatTimeHms(pt.ts),
-		controlPlaneCpu: pt.controlPlaneCpuPercent,
-		workersCpu: pt.workersCpuPercent,
-		activeWorkloads: pt.activeWorkloadsCount,
-	}))
 
 	const statusRank = (status: RuntimeTelemetryEntry['status']): number => {
 		if (status === 'busy') return 0
@@ -249,6 +333,7 @@ export function buildResourcesViewModel(
 		controlPlaneCpuFormatted: `${controlPlane.cpuPercent.toFixed(1)}%`,
 		controlPlaneUptimeFormatted: formatUptimeSec(controlPlane.uptimeSec),
 		controlPlanePid: controlPlane.pid,
+		kiwyTotalRssFormatted: formatBytes(kiwyTotalRssBytes),
 		workersRssFormatted: formatBytes(workersRssBytes),
 		workersCpuFormatted: `${workersCpu.toFixed(1)}%`,
 		activeRuntimesCount: activeRuntimes.length,
@@ -262,10 +347,11 @@ export function buildResourcesViewModel(
 		hostCpuCores: host.cpuCores,
 		hostLoadAvg1m: host.loadAvg1m,
 		activeWorkloads,
+		rssSlices,
 		memorySlices,
-		activeRuntimeSeriesIds,
-		memorySeries,
+		workerSeries,
 		cpuSeries,
+		hasUnattributedWorkerCpu,
 		runtimeRows,
 	}
 }

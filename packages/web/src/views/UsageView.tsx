@@ -7,7 +7,6 @@ import {
 	GRID_PROPS,
 	RESPONSIVE_CONTAINER_PROPS,
 	chartTooltipProps,
-	getChartColor,
 } from '@nocoo/basalt/components/chart'
 import { Empty } from '@nocoo/basalt/components/empty'
 import { Input } from '@nocoo/basalt/components/input'
@@ -38,6 +37,7 @@ import {
 	Tooltip,
 	XAxis,
 	YAxis,
+	matchByDataKey,
 } from 'recharts'
 import { CardHeading } from '../components/CardHeading.tsx'
 import { TaskTag } from '../components/StatusBadges.tsx'
@@ -52,6 +52,9 @@ import {
 	formatWarningLabel,
 	requestOutcomeTone,
 } from '../viewmodels/badge-format.state.ts'
+import { getSeriesColor } from '../viewmodels/chart-palette.state.ts'
+
+const MATCH_BY_TIME = matchByDataKey('time')
 
 export function UsageView({
 	events,
@@ -112,13 +115,14 @@ export function UsageView({
 											type="monotone"
 											dataKey={modelId}
 											name={modelId}
-											stroke={getChartColor(index)}
+											stroke={getSeriesColor(index)}
 											strokeWidth={2}
 											dot={{ r: 3 }}
 											activeDot={{ r: 5 }}
 											isAnimationActive
 											animationDuration={450}
 											animationEasing="ease-out"
+											animationMatchBy={MATCH_BY_TIME}
 										/>
 									))}
 								</LineChart>

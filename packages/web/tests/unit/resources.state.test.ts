@@ -1,18 +1,54 @@
 import { describe, expect, test } from 'bun:test'
 import type { SystemTelemetryResponse } from '@kiwy/shared'
 import {
+	CHROMATIC_CHART_PALETTE,
+	NEUTRAL_FREE_COLOR,
+	NEUTRAL_OTHER_COLOR,
+	getDiskSliceColor,
+	getMemorySliceColor,
+	getSeriesColor,
+} from '../../src/viewmodels/chart-palette.state.ts'
+import {
 	buildResourcesViewModel,
 	formatIdlePolicyLabel,
 	formatTimeHms,
 	formatUptimeSec,
 } from '../../src/viewmodels/resources.state.ts'
 
+describe('chart-palette.state ViewModel', () => {
+	test('uses chromatic tokens for active series and reserves gray for neutral semantics', () => {
+		expect(CHROMATIC_CHART_PALETTE.length).toBeGreaterThanOrEqual(10)
+		expect(CHROMATIC_CHART_PALETTE).not.toContain(NEUTRAL_OTHER_COLOR)
+		expect(CHROMATIC_CHART_PALETTE).not.toContain(NEUTRAL_FREE_COLOR)
+
+		expect(getSeriesColor(0)).toBe(CHROMATIC_CHART_PALETTE[0] ?? '')
+		expect(getSeriesColor(4)).not.toBe(NEUTRAL_OTHER_COLOR)
+		expect(getSeriesColor(-1)).toBe(
+			CHROMATIC_CHART_PALETTE[CHROMATIC_CHART_PALETTE.length - 1] ?? '',
+		)
+
+		expect(getMemorySliceColor('workers')).not.toBe(NEUTRAL_OTHER_COLOR)
+		expect(getMemorySliceColor('control_plane')).not.toBe(NEUTRAL_OTHER_COLOR)
+		expect(getMemorySliceColor('other_host')).toBe(NEUTRAL_OTHER_COLOR)
+		expect(getMemorySliceColor('available')).toBe(NEUTRAL_FREE_COLOR)
+
+		for (const key of ['weights', 'runtimes', 'voices', 'jobs', 'reclaimable'] as const) {
+			const c = getDiskSliceColor(key)
+			expect(c).not.toBe(NEUTRAL_OTHER_COLOR)
+			expect(c).not.toBe(NEUTRAL_FREE_COLOR)
+		}
+	})
+})
+
 describe('resources.state ViewModel', () => {
 	test('handles null telemetry and formats time/uptime helpers cleanly', () => {
 		const empty = buildResourcesViewModel(null)
 		expect(empty.hostMemoryUsedPercent).toBe(0)
 		expect(empty.runtimeRows).toEqual([])
+		expect(empty.rssSlices).toEqual([])
 		expect(empty.memorySlices).toEqual([])
+		expect(empty.workerSeries).toEqual([])
+		expect(empty.hasUnattributedWorkerCpu).toBe(false)
 
 		expect(formatTimeHms('invalid')).toBe('--:--:--')
 		expect(formatTimeHms('2026-12-15T01:02:03.000Z')).toMatch(/^\d{2}:\d{2}:\d{2}$/)
@@ -146,15 +182,32 @@ describe('resources.state ViewModel', () => {
 			],
 		}
 
-		const vm = buildResourcesViewModel(telemetry, nowMs)
+		const liveCpuByTs = new Map<string, Record<string, number>>([
+			['2026-12-15T01:10:00.000Z', { 'fish-drama': 88.5, 'mlx-whisper': 4.2 }],
+		])
+		const vm = buildResourcesViewModel(telemetry, nowMs, liveCpuByTs)
 		expect(vm.activeRuntimesCount).toBe(2)
 		expect(vm.totalRuntimesCount).toBe(3)
 		expect(vm.hostMemoryUsedPercent).toBe(38)
 		expect(vm.hostSwapTone).toBe('warning')
-		expect(vm.activeRuntimeSeriesIds).toEqual(['fish-drama', 'mlx-whisper'])
-		expect(vm.memorySeries.length).toBe(2)
+		expect(vm.workerSeries.map((s) => s.runtimeId)).toEqual(['fish-drama', 'mlx-whisper'])
+		expect(vm.workerSeries.map((s) => s.label)).toEqual(['fish-drama-3', 'whisper-large-v3-turbo'])
+		expect(vm.rssSlices.map((s) => s.key)).toEqual(['fish-drama', 'mlx-whisper', 'control_plane'])
+		// RSS slice colors match per-model CPU stack colors
+		expect(vm.rssSlices[0]?.color).toBe(vm.workerSeries[0]?.color)
+		expect(vm.rssSlices[1]?.color).toBe(vm.workerSeries[1]?.color)
 		expect(vm.cpuSeries.length).toBe(2)
+		// Historical point without per-runtime map falls back to neutral otherWorkersCpu
+		expect(vm.hasUnattributedWorkerCpu).toBe(true)
+		expect(vm.cpuSeries[0]?.otherWorkersCpu).toBe(90.0)
+		expect(vm.cpuSeries[0]?.['fish-drama']).toBe(0)
+		// Live point attributes CPU per loaded model runtime
+		expect(vm.cpuSeries[1]?.otherWorkersCpu).toBe(0)
+		expect(vm.cpuSeries[1]?.['fish-drama']).toBe(88.5)
+		expect(vm.cpuSeries[1]?.['mlx-whisper']).toBe(4.2)
 		expect(vm.memorySlices.length).toBe(4)
+		expect(vm.memorySlices.find((s) => s.key === 'other_host')?.color).toBe(NEUTRAL_OTHER_COLOR)
+		expect(vm.memorySlices.find((s) => s.key === 'available')?.color).toBe(NEUTRAL_FREE_COLOR)
 		// Busy first, then ready, then stopped
 		expect(vm.runtimeRows.map((r) => r.runtime.runtimeId)).toEqual([
 			'fish-drama',
