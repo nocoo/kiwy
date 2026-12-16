@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import gc
 import io
 import os
@@ -10,7 +11,7 @@ import time
 import wave
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 DEFAULT_SAMPLE_RATE = 44100
 
@@ -242,6 +243,11 @@ def create_app(state: MlxAudioTtsState) -> Any:
     from fastapi.responses import Response
 
     app = FastAPI(title="kiwy-mlx-audio-tts")
+    mlx_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kiwy-tts-mlx")
+
+    async def run_mlx(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(mlx_executor, lambda: fn(*args, **kwargs))
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
@@ -250,13 +256,13 @@ def create_app(state: MlxAudioTtsState) -> Any:
     @app.post("/internal/unload")
     async def unload() -> dict[str, Any]:
         async with state.lock:
-            state.unload()
+            await run_mlx(state.unload)
         return {"status": "unloaded"}
 
     async def speech(request: Request) -> Response:
         body = await request.json()
         async with state.lock:
-            wav_bytes, decode_ms = await asyncio.to_thread(synthesize_tts, state, body)
+            wav_bytes, decode_ms = await run_mlx(synthesize_tts, state, body)
         return Response(
             content=wav_bytes,
             media_type="audio/wav",

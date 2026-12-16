@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 import gc
 import json
@@ -9,7 +10,8 @@ from pathlib import Path
 import struct
 import sys
 import time
-from typing import Any
+import traceback
+from typing import Any, Callable
 
 THIS_DIR = Path(__file__).resolve().parent
 if str(THIS_DIR) not in sys.path:
@@ -212,6 +214,12 @@ def create_app(state: MlxFishAtdState) -> Any:
     from fastapi.responses import JSONResponse
 
     app = FastAPI(title="kiwy-mlx-fish-atd")
+    # Pin MLX Metal GPU execution to a single OS thread so thread-local streams stay valid.
+    mlx_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kiwy-atd-mlx")
+
+    async def run_mlx(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(mlx_executor, lambda: fn(*args, **kwargs))
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
@@ -221,7 +229,7 @@ def create_app(state: MlxFishAtdState) -> Any:
     async def unload() -> dict[str, Any]:
         async with state.lock:
             if state.active_sessions == 0:
-                state.unload()
+                await run_mlx(state.unload)
         return {"status": "unloaded"}
 
     async def turn_detection_batch(
@@ -235,7 +243,7 @@ def create_app(state: MlxFishAtdState) -> Any:
         is_playing = playing.strip().lower() in {"1", "true", "yes"}
         try:
             async with state.lock:
-                payload, decode_ms = await asyncio.to_thread(
+                payload, decode_ms = await run_mlx(
                     analyze_turn_detection_bytes,
                     state,
                     raw_bytes,
@@ -274,13 +282,23 @@ def create_app(state: MlxFishAtdState) -> Any:
         state.active_sessions += 1
         playing = False
         try:
-            async with state.lock:
-                session = await asyncio.to_thread(
-                    state.create_session,
-                    weight_dir=weight_dir_q,
-                    model_id=model_id_q,
-                    preroll_chunks=preroll,
+            try:
+                async with state.lock:
+                    session = await run_mlx(
+                        state.create_session,
+                        weight_dir=weight_dir_q,
+                        model_id=model_id_q,
+                        preroll_chunks=preroll,
+                    )
+            except Exception as exc:
+                print(
+                    f"[mlx-fish-atd] init failed: {exc}\n{traceback.format_exc()}",
+                    file=sys.stderr,
+                    flush=True,
                 )
+                await websocket.send_json({"type": "error", "code": "init_error", "message": str(exc)})
+                await websocket.close(code=1011, reason="atd init failed")
+                return
             while True:
                 msg = await websocket.receive()
                 if msg.get("type") == "websocket.disconnect":
@@ -295,8 +313,20 @@ def create_app(state: MlxFishAtdState) -> Any:
                     if n == 0:
                         continue
                     pcm = np.frombuffer(raw[: n * 2], dtype="<i2").astype(np.float32) / 32768.0
-                    async with state.lock:
-                        ticks = await asyncio.to_thread(session.feed_pcm, pcm, playing)
+                    try:
+                        async with state.lock:
+                            ticks = await run_mlx(session.feed_pcm, pcm, playing)
+                    except Exception as exc:
+                        print(
+                            f"[mlx-fish-atd] feed failed: {exc}\n{traceback.format_exc()}",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                        await websocket.send_json(
+                            {"type": "error", "code": "inference_error", "message": str(exc)}
+                        )
+                        await websocket.close(code=1011, reason="atd inference failed")
+                        return
                     for tick in ticks:
                         await websocket.send_json(tick.to_ws_payload())
                 elif msg.get("text") is not None:
@@ -311,7 +341,8 @@ def create_app(state: MlxFishAtdState) -> Any:
                     if ctype == "playing":
                         playing = bool(ctrl.get("value", False))
                     elif ctype == "reset":
-                        session.reset()
+                        async with state.lock:
+                            await run_mlx(session.reset)
                         playing = False
                         await websocket.send_json({"type": "reset_ok"})
                     elif ctype == "ping":

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import gc
 import io
 import struct
@@ -10,7 +11,7 @@ import unicodedata
 import wave
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 NATIVE_SAMPLE_RATE = 44100
 DEFAULT_MAX_TOKENS = 1024
@@ -293,6 +294,11 @@ def create_app(state: FishDramaState) -> Any:
     from fastapi.responses import JSONResponse, Response
 
     app = FastAPI(title="kiwy-fish-drama")
+    mlx_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kiwy-drama-mlx")
+
+    async def run_mlx(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(mlx_executor, lambda: fn(*args, **kwargs))
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
@@ -301,14 +307,14 @@ def create_app(state: FishDramaState) -> Any:
     @app.post("/internal/unload")
     async def unload() -> dict[str, Any]:
         async with state.lock:
-            state.unload()
+            await run_mlx(state.unload)
         return {"status": "unloaded"}
 
     async def speech(request: Request) -> Response:
         body = await request.json()
         try:
             async with state.lock:
-                res = await asyncio.to_thread(synthesize_speech, state, body)
+                res = await run_mlx(synthesize_speech, state, body)
         except ValueError as exc:
             return JSONResponse(
                 status_code=400,

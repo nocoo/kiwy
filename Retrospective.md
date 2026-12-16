@@ -25,3 +25,9 @@ Accident narratives for this repo.
 
 - **What happened**: Live WebSocket smoke on `mlx-audio-diarizer` returned `403 Forbidden` because `@app.websocket(...)` saw `websocket: "WebSocket"` (stringified by `from __future__ import annotations` with a function-local `WebSocket` import) instead of Starlette's `WebSocket` class; `restartRuntime` also probed `/health` before the old worker process exited.
 - **Fix**: Registered `ws_diarize` via `app.add_api_websocket_route` with explicit `__annotations__ = {"websocket": WebSocket, "return": None}` and made `stopRuntime` await `proc.exited` (bounded by 2s) before returning.
+
+## 2026-12-16 · MLX cross-thread `Stream(gpu, N)` crash in `mlx-fish-atd` under `asyncio.to_thread`
+
+- **What happened**: During a live Rosō meeting, `mlx-fish-atd` ran cleanly for 97 seconds on a single WebSocket stream, then crashed with `RuntimeError: There is no Stream(gpu, 1) in current thread.` inside `MlxAtdModel.forward_chunk`, and crashed immediately on both reconnects.
+- **Root cause**: `worker.py` dispatched MLX calls through `asyncio.to_thread` (Python's default multi-thread `ThreadPoolExecutor`), where a microsecond handoff race between `future.set_result()` and `_idle_semaphore.release()` spawned a second OS thread (`Stream(gpu, 2)`). `AtdAudioEncoder` (`_fixed_cos/_fixed_sin/_fixed_mask`), `MlxAtdModel` special embeddings, and Qwen3.5's hybrid KV/GDN cache all held unevaluated lazy `mx.array` graphs bound to Thread 1's `Stream(gpu, 1)`.
+- **Fix**: Unified all 9 MLX workers onto dedicated `ThreadPoolExecutor(max_workers=1)` executors (`run_mlx`) covering model loading, inference, WS `reset`, and `/internal/unload`; materialized lazy constants in `atd_mlx.py` before `mx.compile`; added AST + runtime thread-affinity regression tests in `workers/tests/test_workers.py`.

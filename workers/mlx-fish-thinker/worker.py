@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 import gc
 import json
@@ -11,7 +12,7 @@ from pathlib import Path
 import sys
 import time
 import types
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 import uuid
 
 THIS_DIR = Path(__file__).resolve().parent
@@ -572,6 +573,11 @@ def create_app(state: MlxFishThinkerState) -> Any:
     from fastapi.responses import JSONResponse, StreamingResponse
 
     app = FastAPI(title="kiwy-mlx-fish-thinker")
+    mlx_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kiwy-thinker-mlx")
+
+    async def run_mlx(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(mlx_executor, lambda: fn(*args, **kwargs))
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
@@ -580,7 +586,7 @@ def create_app(state: MlxFishThinkerState) -> Any:
     @app.post("/internal/unload")
     async def unload() -> dict[str, Any]:
         async with state.lock:
-            state.unload()
+            await run_mlx(state.unload)
         return {"status": "unloaded"}
 
     async def chat_completions(request: Request) -> Any:
@@ -616,7 +622,7 @@ def create_app(state: MlxFishThinkerState) -> Any:
                         finally:
                             loop.call_soon_threadsafe(queue.put_nowait, None)
 
-                    task = asyncio.create_task(asyncio.to_thread(_produce))
+                    task = asyncio.create_task(run_mlx(_produce))
                     try:
                         while True:
                             item = await queue.get()
@@ -634,7 +640,7 @@ def create_app(state: MlxFishThinkerState) -> Any:
 
         try:
             async with state.lock:
-                resp, decode_ms, _audio_dur = await asyncio.to_thread(run_chat_completion, state, body)
+                resp, decode_ms, _audio_dur = await run_mlx(run_chat_completion, state, body)
         except ThinkerHttpError as exc:
             return JSONResponse(status_code=exc.status_code, content=exc.to_payload())
         return JSONResponse(

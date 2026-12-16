@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import ast
+import asyncio
 import importlib.util
 import io
 import sys
+import threading
 import unittest
+from unittest import mock
 import wave
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 WORKERS_ROOT = Path(__file__).resolve().parent.parent
 
@@ -791,6 +795,208 @@ class StandardizedWorkersTest(unittest.TestCase):
         self.assertEqual(state.health_payload()["loadedModels"], ["realtime1-mini-atd-8bit"])
         state.unload()
         self.assertEqual(state.health_payload()["loadedModels"], [])
+
+    def test_all_workers_pin_mlx_to_single_thread_executor(self) -> None:
+        worker_files = sorted(WORKERS_ROOT.glob("*/worker.py"))
+        self.assertGreaterEqual(len(worker_files), 9)
+
+        for path in worker_files:
+            source = path.read_text(encoding="utf-8")
+            tree = ast.parse(source, filename=str(path))
+            rel = path.relative_to(WORKERS_ROOT)
+
+            has_single_worker_executor = False
+            unload_uses_run_mlx = False
+
+            for node in ast.walk(tree):
+                # Never allow asyncio.to_thread (default multi-thread pool breaks MLX thread-local GPU streams)
+                if (
+                    isinstance(node, ast.Attribute)
+                    and node.attr == "to_thread"
+                    and isinstance(node.value, ast.Name)
+                    and node.value.id == "asyncio"
+                ):
+                    self.fail(f"{rel} must not use asyncio.to_thread; pin MLX calls to ThreadPoolExecutor(max_workers=1)")
+
+                if isinstance(node, ast.Call):
+                    func = node.func
+                    is_tpe = (isinstance(func, ast.Name) and func.id == "ThreadPoolExecutor") or (
+                        isinstance(func, ast.Attribute) and func.attr == "ThreadPoolExecutor"
+                    )
+                    if is_tpe:
+                        for kw in node.keywords:
+                            if (
+                                kw.arg == "max_workers"
+                                and isinstance(kw.value, ast.Constant)
+                                and kw.value.value == 1
+                            ):
+                                has_single_worker_executor = True
+
+                if isinstance(node, ast.AsyncFunctionDef) and node.name == "unload":
+                    for sub in ast.walk(node):
+                        if isinstance(sub, ast.Call):
+                            if isinstance(sub.func, ast.Name) and sub.func.id == "run_mlx":
+                                unload_uses_run_mlx = True
+
+            self.assertTrue(
+                has_single_worker_executor,
+                f"{rel} must create ThreadPoolExecutor(max_workers=1) for MLX stream affinity",
+            )
+            self.assertTrue(
+                unload_uses_run_mlx,
+                f"{rel} async def unload() must execute state.unload via run_mlx",
+            )
+
+    def test_mlx_fish_atd_realtime_and_unload_stay_on_single_worker_thread(self) -> None:
+        mod = load_worker_module("mlx-fish-atd")
+
+        # Build lightweight stdlib stubs for fastapi & numpy so this test runs without worker venvs
+        routes: dict[str, object] = {}
+        ws_routes: dict[str, object] = {}
+
+        class FakeFastAPI:
+            def __init__(self, **_kwargs):
+                pass
+
+            def get(self, path: str):
+                def _dec(fn):
+                    routes[("GET", path)] = fn
+                    return fn
+
+                return _dec
+
+            def post(self, path: str):
+                def _dec(fn):
+                    routes[("POST", path)] = fn
+                    return fn
+
+                return _dec
+
+            def add_api_route(self, path: str, fn, methods=None):
+                for m in methods or ["POST"]:
+                    routes[(m, path)] = fn
+
+            def add_api_websocket_route(self, path: str, fn):
+                ws_routes[path] = fn
+
+        class FakeWebSocketDisconnect(Exception):
+            pass
+
+        fake_fastapi = ModuleType("fastapi")
+        fake_fastapi.FastAPI = FakeFastAPI  # type: ignore[attr-defined]
+        fake_fastapi.File = lambda *a, **kw: None  # type: ignore[attr-defined]
+        fake_fastapi.Form = lambda *a, **kw: None  # type: ignore[attr-defined]
+        fake_fastapi.UploadFile = object  # type: ignore[attr-defined]
+        fake_fastapi.WebSocket = object  # type: ignore[attr-defined]
+        fake_fastapi.WebSocketDisconnect = FakeWebSocketDisconnect  # type: ignore[attr-defined]
+
+        fake_responses = ModuleType("fastapi.responses")
+        fake_responses.JSONResponse = lambda content=None, status_code=200, headers=None: SimpleNamespace(  # type: ignore[attr-defined]
+            content=content, status_code=status_code, headers=headers or {}
+        )
+
+        class FakeArray:
+            def __init__(self, vals):
+                self._vals = vals
+
+            def astype(self, _dtype):
+                return self
+
+            def __truediv__(self, denom):
+                return [v / denom for v in self._vals]
+
+        fake_numpy = ModuleType("numpy")
+        fake_numpy.float32 = float  # type: ignore[attr-defined]
+        fake_numpy.frombuffer = lambda buf, dtype=None: FakeArray([0] * (len(buf) // 2))  # type: ignore[attr-defined]
+
+        created_executors = []
+        real_tpe = mod.ThreadPoolExecutor
+
+        def tracking_tpe(*args, **kwargs):
+            ex = real_tpe(*args, **kwargs)
+            created_executors.append(ex)
+            return ex
+
+        observed_tids: list[tuple[str, int]] = []
+
+        class TrackingSession:
+            def feed_pcm(self, _pcm, _playing=False):
+                observed_tids.append(("feed_pcm", threading.get_ident()))
+                return [SimpleNamespace(to_ws_payload=lambda: {"type": "tick", "k": len(observed_tids)})]
+
+            def reset(self):
+                observed_tids.append(("reset", threading.get_ident()))
+
+        class TrackingState(mod.MlxFishAtdState):
+            def create_session(self, **_kwargs):
+                observed_tids.append(("create_session", threading.get_ident()))
+                return TrackingSession()
+
+            def unload(self):
+                observed_tids.append(("unload", threading.get_ident()))
+                super().unload()
+
+        class FakeWebSocket:
+            def __init__(self, messages):
+                self.query_params = {"sr": "16000", "preroll_chunks": "4"}
+                self._messages = list(messages)
+                self.sent = []
+                self.closed = None
+
+            async def accept(self):
+                pass
+
+            async def receive(self):
+                return self._messages.pop(0)
+
+            async def send_json(self, payload):
+                self.sent.append(payload)
+
+            async def close(self, code=1000, reason=""):
+                self.closed = (code, reason)
+
+        prev_loop = None
+        if sys.version_info < (3, 10):
+            prev_loop = asyncio.get_event_loop_policy().get_event_loop()
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            state = TrackingState(weight_dir="/tmp/atd", model_id="realtime1-mini-atd-8bit")
+            with mock.patch.dict(
+                sys.modules,
+                {"fastapi": fake_fastapi, "fastapi.responses": fake_responses, "numpy": fake_numpy},
+            ), mock.patch.object(mod, "ThreadPoolExecutor", side_effect=tracking_tpe):
+                mod.create_app(state)
+                ws_handler = ws_routes["/v1/audio/turn-detection/realtime"]
+                unload_handler = routes[("POST", "/internal/unload")]
+
+                messages = [{"bytes": b"\x00\x00" * 160} for _ in range(60)]
+                messages.append({"text": '{"type":"reset"}'})
+                messages.extend({"bytes": b"\x00\x00" * 160} for _ in range(10))
+                messages.append({"type": "websocket.disconnect"})
+
+                async def run_flow():
+                    ws = FakeWebSocket(messages)
+                    await ws_handler(ws)  # type: ignore[operator]
+                    await unload_handler()  # type: ignore[operator]
+                    return ws
+
+                try:
+                    main_tid = threading.get_ident()
+                    ws = loop.run_until_complete(run_flow())
+                finally:
+                    for ex in created_executors:
+                        ex.shutdown(wait=True)
+        finally:
+            loop.close()
+            asyncio.set_event_loop(prev_loop)
+
+        self.assertIsNone(ws.closed)
+        self.assertIn({"type": "reset_ok"}, ws.sent)
+        self.assertEqual(len(observed_tids), 1 + 60 + 1 + 10 + 1)
+        unique_tids = {tid for _, tid in observed_tids}
+        self.assertEqual(len(unique_tids), 1)
+        self.assertNotIn(main_tid, unique_tids)
 
 
 if __name__ == "__main__":

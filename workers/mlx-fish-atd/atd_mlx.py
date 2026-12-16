@@ -304,7 +304,12 @@ class MlxAtdModel:
                 class_predicate=lambda p, m: hasattr(m, "to_quantized") and f"{p}.scales" in enc_weights,
             )
         self.audio_encoder.load_weights(list(enc_weights.items()), strict=True)
-        mx.eval(self.audio_encoder.parameters())
+        mx.eval(
+            self.audio_encoder.parameters(),
+            self.audio_encoder._fixed_cos,
+            self.audio_encoder._fixed_sin,
+            self.audio_encoder._fixed_mask,
+        )
 
         # 2. Language Model Backbone (Qwen3.5-4B)
         lm_wrapper = _build_qwen3_5_backbone(self.config["text_config"])
@@ -376,7 +381,15 @@ class MlxAtdModel:
             )
 
         lm_wrapper.load_weights(list(lm_sanitized.items()), strict=True)
-        mx.eval(lm_wrapper.parameters(), self.turn_head)
+        mx.eval(
+            lm_wrapper.parameters(),
+            self.turn_head,
+            self._emb_audio_start,
+            self._emb_audio_end,
+            *self._emb_state.values(),
+            self._emb_turn_slot,
+            *self._turn_to_emb.values(),
+        )
 
         if compile_encoder:
             self._encode_fn = mx.compile(self.audio_encoder)

@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import gc
 import os
 import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 AUTO_LANGUAGES = {"", "auto", "multi", "zh-en", "en-zh", "none"}
 
@@ -134,6 +135,11 @@ def create_app(state: WorkerState) -> Any:
     from fastapi.responses import JSONResponse
 
     app = FastAPI(title="kiwy-mlx-whisper")
+    mlx_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kiwy-whisper-mlx")
+
+    async def run_mlx(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(mlx_executor, lambda: fn(*args, **kwargs))
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
@@ -142,7 +148,7 @@ def create_app(state: WorkerState) -> Any:
     @app.post("/internal/unload")
     async def unload() -> dict[str, Any]:
         async with state.lock:
-            state.unload()
+            await run_mlx(state.unload)
         return {"status": "unloaded"}
 
     async def transcriptions(request: Request) -> JSONResponse:
@@ -163,7 +169,7 @@ def create_app(state: WorkerState) -> Any:
                 tmp.write(data)
                 tmp_path = tmp.name
             async with state.lock:
-                payload, decode_ms = await asyncio.to_thread(
+                payload, decode_ms = await run_mlx(
                     transcribe_file,
                     state,
                     tmp_path,

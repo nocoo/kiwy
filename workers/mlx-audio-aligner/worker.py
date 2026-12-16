@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import gc
 import json
 import os
@@ -453,6 +454,11 @@ def create_app(state: MlxAudioAlignerState) -> Any:
     from fastapi.responses import JSONResponse
 
     app = FastAPI(title="kiwy-mlx-audio-aligner")
+    mlx_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kiwy-aligner-mlx")
+
+    async def run_mlx(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(mlx_executor, lambda: fn(*args, **kwargs))
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
@@ -461,7 +467,7 @@ def create_app(state: MlxAudioAlignerState) -> Any:
     @app.post("/internal/unload")
     async def unload() -> dict[str, Any]:
         async with state.lock:
-            state.unload()
+            await run_mlx(state.unload)
         return {"status": "unloaded"}
 
     async def alignments(request: Request) -> JSONResponse:
@@ -488,7 +494,7 @@ def create_app(state: MlxAudioAlignerState) -> Any:
                 tmp.write(data)
                 tmp_path = tmp.name
             async with state.lock:
-                payload, decode_ms = await asyncio.to_thread(
+                payload, decode_ms = await run_mlx(
                     align_audio,
                     state,
                     tmp_path,
