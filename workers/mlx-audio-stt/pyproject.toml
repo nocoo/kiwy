@@ -1,6 +1,6 @@
 [project]
 name = "kiwy-worker-mlx-audio-stt"
-version = "0.1.0"
+version = "0.1.1"
 description = "Standardized Kiwy MLX-Audio STT worker (Qwen3-ASR, Cohere Transcribe 2)"
 requires-python = ">=3.11"
 dependencies = [

@@ -33,6 +33,7 @@ import {
 import { AccentProvider } from '@nocoo/basalt/providers/accent'
 import { ThemeProvider } from '@nocoo/basalt/providers/theme'
 import { useCallback, useEffect, useState } from 'react'
+import rootPkg from '../../../package.json'
 import { AppFrame } from './components/AppFrame.tsx'
 import { notify } from './components/notify.tsx'
 import { kiwyApi } from './services/api-client.ts'
@@ -270,7 +271,7 @@ export function App() {
 					/>
 					<AppFrame
 						activeRoute={route}
-						version={live?.version ?? '0.1.0'}
+						version={live?.version ?? rootPkg.version}
 						mockWorkers={live?.mockWorkers ?? false}
 						collapsed={collapsed}
 						onCollapsedChange={setCollapsed}

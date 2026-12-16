@@ -1,6 +1,6 @@
 [project]
 name = "kiwy-worker-fish-drama"
-version = "0.1.0"
+version = "0.1.1"
 description = "Standardized Kiwy Fish Audio Drama 3 worker (pinned mlx-audio==0.6.3)"
 requires-python = ">=3.11"
 dependencies = [

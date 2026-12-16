@@ -1,0 +1,33 @@
+# Changelog
+
+All notable changes to Kiwy are documented in this file.
+
+## [0.1.1] - 2026-12-16
+
+### Fixed
+
+- Pin MLX execution (`run_mlx`), WebSocket session resets, and `/internal/unload` across all 9 MLX workers to dedicated `ThreadPoolExecutor(max_workers=1)` executors, resolving `RuntimeError: There is no Stream(gpu, N) in current thread.` under back-to-back streaming requests (`8da3573`).
+- Materialize lazy MLX encoder RoPE/mask constants and special token embeddings during `MlxAtdModel` initialization prior to `mx.compile`, and add structured WebSocket error handling in `mlx-fish-atd` (`8da3573`).
+- Deduplicate concurrent `RuntimeManager.startRuntime` / `acquireStream` calls per `runtimeId` with a single-flight in-flight lock so dual-track WebSocket handshakes never double-spawn a worker on the same port (`96f11b4`).
+- Bound the `Worker Log Stream` container in `ResourcesView` to fill remaining card height without expanding the grid row (`57f1e05`, `1ef6a6c`).
+- Prevent memory allocation donut clipping in `ResourcesView` (`860188b`).
+- Bind FastAPI WebSocket annotations and await worker process exit cleanly in `mlx-audio-diarizer` (`a38526c`).
+- Match short and full Git SHA revisions accurately in weight upgrade detection (`0bfef61`).
+- Widen weight upgrade dialog, replace icons in place while loading, refine toast typography/icons, and align table actions/traffic-light badges (`f536287`, `5de3e8f`, `43114aa`, `0419434`, `ec9e316`).
+
+### Added
+
+- Native MLX Fish Realtime1-Mini-ATD worker (`mlx-fish-atd`), batch `/v1/audio/turn-detection` and WebSocket `/v1/audio/turn-detection/realtime` APIs, public Hugging Face MLX catalog wiring, and `kiwy-fish-atd-release` runbook (`8b7b19a`, `45dfcf6`, `8f3d9e9`).
+- Fish S2 Pro TTS (`tts/fast`), Fish Thinker audio chat (`/v1/chat/completions` sync + SSE), Qwen3-ForcedAligner (`/v1/audio/alignments`), Audio-Jev (`/v1/audio/decisions`), and streaming/batch diarization (`/v1/audio/diarization`, `/v1/audio/diarization/realtime`) (`556c91d`, `555ceb2`, `005ac60`).
+- `/v1/audio/speech` support for `seed`, `max_tokens`, explicit `chunks`, speakable-character guard, and `X-Kiwy-Hit-Max-Tokens` / `X-Kiwy-Generated-Frames` response headers (`e09620f`).
+- Local Resources & Telemetry dashboard (`/resources`) with dual-axis RSS/CPU `ComposedChart`, memory allocation donut, active workloads inspector, worker log stream, Basalt default chart palette, and smooth chart update animations (`481acc2`, `e5d1fcd`, `9d0ea3f`, `9ebe5be`).
+- Dedicated `/jobs` and `/usage` views, multi-series `Calls by Model` time-series chart, sortable `Models` table with dedicated color-coded `Type` column, weight upgrade dialog with Agent prompt copy, and semantic toast icons (`090d8fd`, `0dafca6`, `3af0b44`, `000f6ac`, `97108ef`, `e6752e2`, `41d3637`).
+- Repo-local skills (`kiwy-gateway`, `kiwy-models`, `kiwy-fish-atd-release`) and Kiwy brand logo/favicon assets (`2f20710`, `03e265b`, `ea658c4`).
+
+### Changed
+
+- Derive Web UI fallback version directly from root `package.json` and synchronize workspace/worker manifest versions to `0.1.1`.
+
+## [0.1.0] - 2026-12-13
+
+- Initial Kiwy local-first self-hosted audio ML platform scaffold: Bun control plane (`bun:sqlite` WAL), weight store with deduplicated disk accounting and atomic GC, isolated `uv` workers, OpenAI-compatible loopback `/v1/*` API, Basalt MVVM web dashboard, CLI, and quality-slots CI.
