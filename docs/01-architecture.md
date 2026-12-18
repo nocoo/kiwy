@@ -101,7 +101,7 @@ kiwy/
 │   └── pre-push                      # Detached worktree：G1/G2/B1/L3/P1/L4
 ├── .github/workflows/
 │   ├── pipeline.yml                  # 统一入口（纯本地应用，无远端 CD）
-│   └── quality-slots.yml             # system1-quality 12 槽位编排（base-ci v2026.26）
+│   └── quality-slots.yml             # system1-quality 12 槽位编排（base-ci v2026.27）
 ├── docs/
 │   ├── README.en.md                  # 英文对等 README
 │   ├── 01-architecture.md

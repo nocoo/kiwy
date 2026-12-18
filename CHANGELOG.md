@@ -2,6 +2,13 @@
 
 All notable changes to Kiwy are documented in this file.
 
+## [0.1.2] - 2026-12-19
+
+### Changed
+
+- Bump `nocoo/base-ci` from `v2026.26` to `v2026.27` and CI `NODE_VERSION` to `26.15.1` (CVE-2026-143945).
+- Preserve and validate decision criteria in `jev` and refine telemetry charts, colors, and animations since `0.1.1`.
+
 ## [0.1.1] - 2026-12-16
 
 ### Fixed

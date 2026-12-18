@@ -17,7 +17,7 @@
 
 ## 2. `system1-quality` 12 槽位与 `base-ci` 编排设计
 
-`kiwy` 为纯本地自托管应用，遵循 `system1-quality` **无远端 CD 边界**：仅配置 `.github/workflows/pipeline.yml`（入口，含 PR 并发自取消）与 `.github/workflows/quality-slots.yml`（复用 `nocoo/base-ci` v2026.26 薄组合动作），`quality / Z1: Gate` 作为 `main` 分支唯一必需检查。
+`kiwy` 为纯本地自托管应用，遵循 `system1-quality` **无远端 CD 边界**：仅配置 `.github/workflows/pipeline.yml`（入口，含 PR 并发自取消）与 `.github/workflows/quality-slots.yml`（复用 `nocoo/base-ci` v2026.27 薄组合动作），`quality / Z1: Gate` 作为 `main` 分支唯一必需检查。
 
 ### 2.1 12 槽位映射表
 
