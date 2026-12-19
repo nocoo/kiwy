@@ -1,6 +1,6 @@
 [project]
 name = "kiwy-worker-mlx-audio-diarizer"
-version = "0.1.2"
+version = "0.1.3"
 description = "Standardized Kiwy MLX-Audio streaming & batch speaker diarizer (Nemotron-3-Diarization)"
 requires-python = ">=3.12"
 dependencies = [

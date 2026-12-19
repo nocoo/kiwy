@@ -2,6 +2,13 @@
 
 All notable changes to Kiwy are documented in this file.
 
+## [0.1.3] - 2026-12-19
+
+### Changed
+
+- Migrate formatting, linting, and typechecking from Biome and `tsc` to Bun 1.5 (`bun fmt`, `bun lint`, `bun check`), remove `biome.json`, `@biomejs/biome`, and `typescript`, and format/lint workspace files (`6d01b59`).
+- Bump `nocoo/base-ci` from `v2026.27` to `v2026.28` and switch `S1`/`S2`/`L1` CI jobs to `bun-check`, `bun-lint-fmt`, and `bun-test` with `90/90` aggregate lines/functions coverage (`6d01b59`).
+
 ## [0.1.2] - 2026-12-19
 
 ### Changed
