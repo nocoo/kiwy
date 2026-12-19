@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { extname, join, resolve } from 'node:path'
+
 import type {
 	AlignmentCapabilities,
 	AlignmentResponse,
@@ -20,11 +21,16 @@ import type {
 	TurnDetectionResponse,
 } from '@kiwy/shared'
 import { isValidLogicalId } from '@kiwy/shared'
+
 import { createSyntheticWav, parseWavBuffer, transcodePcm16 } from '../audio/wav.ts'
 import { seedMockCatalog } from '../catalog.ts'
 import { KiwyDatabase, type ModelRow, toPublicWeightAsset } from '../db/database.ts'
 import { DriverRegistry } from '../drivers/registry.ts'
 import {
+	estimateTokenCount,
+	formatSrt,
+	formatVtt,
+	hasSpeakableText,
 	type NormalizedAlignmentResult,
 	type NormalizedAudioChatResult,
 	type NormalizedAudioDecisionResult,
@@ -32,16 +38,12 @@ import {
 	type NormalizedSttResult,
 	type NormalizedTtsResult,
 	type NormalizedTurnDetectionResult,
-	WorkerHttpError,
-	estimateTokenCount,
-	formatSrt,
-	formatVtt,
-	hasSpeakableText,
 	parseAlignmentUnits,
 	parseAudioDecisionQueries,
 	parseChatMessages,
+	WorkerHttpError,
 } from '../drivers/types.ts'
-import { type KiwyHomePaths, ensureKiwyHome, getForbiddenHostRoots } from '../home.ts'
+import { ensureKiwyHome, getForbiddenHostRoots, type KiwyHomePaths } from '../home.ts'
 import { JobManager } from '../jobs/job-manager.ts'
 import { ResourceMonitor } from '../runtime/resource-monitor.ts'
 import { MemoryBudgetError, RuntimeManager, type StreamLease } from '../runtime/runtime-manager.ts'
@@ -49,7 +51,7 @@ import { type HostMemorySnapshot, readHostMemorySnapshot } from '../runtime/syst
 import { findRepoRoot, getKiwyVersion } from '../version.ts'
 import { VoiceManager } from '../voices/voice-manager.ts'
 import { runLegacyMigration } from '../weights/legacy-migrator.ts'
-import { WeightManager, computeDiskBreakdown } from '../weights/weight-manager.ts'
+import { computeDiskBreakdown, WeightManager } from '../weights/weight-manager.ts'
 
 export interface KiwyAppOptions {
 	homeDir?: string
@@ -2662,7 +2664,7 @@ export interface DiarizationStreamContext {
 	startedAt: number
 	pcmBytesReceived: number
 	upstream: WebSocket | null
-	pendingFrames: Array<string | Uint8Array>
+	pendingFrames: Array<string | Uint8Array<ArrayBuffer>>
 	mockChunkIndex: number
 	closed: boolean
 }
@@ -2772,10 +2774,10 @@ export function startKiwyServer(
 			message(ws, message) {
 				const ctx = ws.data
 				if (typeof message !== 'string') {
-					const bytes =
-						message instanceof Uint8Array
-							? new Uint8Array(message)
-							: new Uint8Array(message as ArrayBufferLike)
+					const view =
+						message instanceof Uint8Array ? message : new Uint8Array(message as ArrayBufferLike)
+					const bytes = new Uint8Array(view.byteLength)
+					bytes.set(view)
 					if (ctx.kind === 'turn_detection') {
 						ctx.pcmBytesReceived += bytes.byteLength
 					} else if (bytes.byteLength > 8) {
@@ -3018,7 +3020,7 @@ export function defaultTranscodeAudio(
 			if (format === 'pcm' || format === 'wav') {
 				return transcodePcm16(wavBytes, format, sampleRate)
 			}
-			throw new Error('Audio transcoding to mp3 requires ffmpeg in PATH')
+			throw new Error('Audio transcoding to mp3 requires ffmpeg in PATH', { cause: error })
 		}
 		throw error
 	}

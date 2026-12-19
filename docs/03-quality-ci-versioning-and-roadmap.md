@@ -17,19 +17,19 @@
 
 ## 2. `system1-quality` 12 槽位与 `base-ci` 编排设计
 
-`kiwy` 为纯本地自托管应用，遵循 `system1-quality` **无远端 CD 边界**：仅配置 `.github/workflows/pipeline.yml`（入口，含 PR 并发自取消）与 `.github/workflows/quality-slots.yml`（复用 `nocoo/base-ci` v2026.27 薄组合动作），`quality / Z1: Gate` 作为 `main` 分支唯一必需检查。
+`kiwy` 为纯本地自托管应用，遵循 `system1-quality` **无远端 CD 边界**：仅配置 `.github/workflows/pipeline.yml`（入口，含 PR 并发自取消）与 `.github/workflows/quality-slots.yml`（复用 `nocoo/base-ci` v2026.28 薄组合动作），`quality / Z1: Gate` 作为 `main` 分支唯一必需检查。
 
 ### 2.1 12 槽位映射表
 
 | 槽位 | 状态 | CI 作业名 | 执行内容与核心约束 |
 | :--- | :---: | :--- | :--- |
-| **S1 Types** | `enforced` | `S1: Types` | `bun run typecheck`（`tsc --noEmit`，不夹带生产构建） |
-| **S2 Lint** | `enforced` | `S2: Lint` + `S2: Lint (Python)` | TS/JSON：`biome check --error-on-warnings .`（0 error / 0 warning）；仓内 `workers/` Python 脚本：`ruff check`（0 warning） |
+| **S1 Types** | `enforced` | `S1: Types` | `bun check --no-script`（`bun-check` 薄动作，不夹带生产构建） |
+| **S2 Lint** | `enforced` | `S2: Lint` + `S2: Lint (Python)` | TS/JS/CSS/HTML/JSON：`bun fmt --check --no-script` 与 `bun lint --no-script --max-warnings=0`（`bun-lint-fmt`，免装依赖）；仓内 `workers/` Python 脚本：`py_compile` |
 | **S3 Workflow** | `enforced` | `S3: Workflow` | `nocoo/base-ci/.github/actions/lint-workflows`（`actionlint` + 40 位 SHA 校验） |
 | **G1 Secrets** | `enforced` | `G1: Secrets` | `nocoo/base-ci/.github/actions/scan-secrets`（`fetch-depth: 1`，`gitleaks --redact`） |
 | **G2 Dependencies** | `enforced` | `G2: Dependencies` | `nocoo/base-ci/.github/actions/scan-dependencies`（`osv-scanner.toml`，扫描 `bun.lock` 及 `workers/*/uv.lock`） |
 | **B1 Build** | `enforced` | `B1: Build` | 单次构建 `packages/web/dist` 并通过 `actions/upload-artifact` 输出 `kiwy-web-dist`，下游 `L4`/`P1` 直接下载复用，禁止重复构建 |
-| **L1 Unit** | `enforced` | `L1: Unit` + `L1: Unit (Workers)` | Bun 覆盖率测试（**90% lines / 85% functions**，覆盖 `packages/core/src` 与 `packages/web/src/viewmodels`，排除 `.tsx`、`types`、barrel 与 `mock`）；Python Worker 纯 mock 单元测试（零 GPU/零权重） |
+| **L1 Unit** | `enforced` | `L1: Unit` + `L1: Unit (Workers)` | Bun LCOV 总量覆盖率门禁（`bun-test` `lcov_gate.ts`，**90% lines / 90% functions** + `source-globs` 防未导入漏检，覆盖 `packages/core/src`、`packages/shared/src` 与 `packages/web/src/viewmodels`，排除 `.tsx`、`types`、barrel、CLI 入口与 `mock.ts`）；Python Worker 纯 mock 单元测试（零 GPU/零权重） |
 | **L2 Runtime** | `N/A` | `L2: Runtime` (`skipped`) | 纯 Bun 本地服务，无 Cloudflare `workerd`/`miniflare` 运行时绑定；`bun:sqlite` 与 HTTP 契约归入 `L1`/`L3` |
 | **L3 Integration** | `enforced` | `L3: Integration` | 真实启动 `Kiwy` Daemon（port `0` + `KIWY_HOME=mkdtempSync` + Fake/Mock Worker 子进程），端到端验证 `/v1/*` 协议、权重安装/升级/删除/GC 真实文件系统变更、路径隐匿红线、Voice 哈希校验与 `usage_events` 落库 |
 | **L4 E2E** | `enforced` | `L4: E2E` | 单一 Desktop Chromium（`setup-playwright` `install-deps: auto`），消费 `B1` 的 `kiwy-web-dist`，3–6 个核心冒烟 spec（启动、导航、Models/Weights 安装与删除流程、Playground 转写与合成、Voices 管理、Jobs/Usage 视图），端口 `17070`（`pre-push` 用 `27070`） |
@@ -42,7 +42,7 @@
 
 每克隆执行一次 `bun run hooks:install`（写入 `core.hooksPath=.githooks`）：
 
-- **`pre-commit`（目标 ≤30s，上限 1min）**：导出 Git staged index 到独立临时快照，链接 workspace 依赖后执行 `git diff --cached --check` → `S2 Lint` → `S1 Types` → `S3 Workflow` → `L1 Unit`（90/85 覆盖率）→ `G1 Secrets (staged)`。绝不读取未暂存的修复。
+- **`pre-commit`（目标 ≤30s，上限 1min）**：先执行 `git diff --cached --check`、`bun fmt --staged --no-script`、`bun lint --staged --no-script --max-warnings=0`，再导出 Git staged index 到独立临时快照并链接 workspace 依赖，执行 `S2 Lint (Python)` → `S1 Types`（`bun check --no-script`）→ `S3 Workflow` → `L1 Unit` → `L1 Unit (Workers)` → `G1 Secrets (staged)`。绝不读取未暂存的修复。
 - **`pre-push`（目标 ≤2.5min，上限 5min）**：按 pre-push stdin 每个待推 OID 建临时 `git worktree --detach`，依次执行 `G1 Secrets (commit range)` → `G2 Dependencies (osv-scanner)` → `B1 Build` → `L3 Integration` → `P1 Package` → `L4 E2E`（隔离端口 `27070`）。
 
 ---

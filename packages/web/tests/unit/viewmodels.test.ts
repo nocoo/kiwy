@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+
 import type {
 	PublicJobRecord,
 	PublicModel,
@@ -6,6 +7,7 @@ import type {
 	SystemResources,
 	UsageEvent,
 } from '@kiwy/shared'
+
 import {
 	buildUsageTimeSeries,
 	computeJobProgressPercent,
@@ -23,8 +25,8 @@ import {
 	weightStatusTone,
 } from '../../src/viewmodels/models.state.ts'
 import {
-	KIWY_ROUTES,
 	getRouteMeta,
+	KIWY_ROUTES,
 	parseRoute,
 	routeToPath,
 } from '../../src/viewmodels/navigation.state.ts'

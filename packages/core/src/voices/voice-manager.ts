@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+
 import type { PublicVoiceProfile } from '@kiwy/shared'
 import { isValidLogicalId } from '@kiwy/shared'
+
 import { parseWavBuffer } from '../audio/wav.ts'
 import type { KiwyDatabase, VoiceProfileRow } from '../db/database.ts'
 import { toPublicVoiceProfile } from '../db/database.ts'

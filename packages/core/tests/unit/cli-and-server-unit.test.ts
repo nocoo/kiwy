@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+
 import { createSyntheticWav } from '../../src/audio/wav.ts'
 import { runCli } from '../../src/cli/runner.ts'
-import { KiwyApp, defaultTranscodeAudio, startKiwyServer } from '../../src/server/server.ts'
+import { defaultTranscodeAudio, KiwyApp, startKiwyServer } from '../../src/server/server.ts'
 import { getKiwyVersion } from '../../src/version.ts'
 
 describe('CLI runner and KiwyApp HTTP handlers (unit)', () => {

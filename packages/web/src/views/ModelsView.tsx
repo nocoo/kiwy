@@ -1,9 +1,9 @@
 import {
+	formatBytes,
+	formatRtfx,
 	type ModelAlias,
 	type PublicModel,
 	type PublicRuntime,
-	formatBytes,
-	formatRtfx,
 } from '@kiwy/shared'
 import { Badge } from '@nocoo/basalt/components/badge'
 import { Button } from '@nocoo/basalt/components/button'
@@ -53,6 +53,7 @@ import {
 	Zap,
 } from '@nocoo/basalt/icons'
 import { type ReactNode, useState } from 'react'
+
 import { CardHeading } from '../components/CardHeading.tsx'
 import { RuntimeStatusBadge, TaskTag } from '../components/StatusBadges.tsx'
 import { WorkspacePageHeader } from '../components/WorkspacePageHeader.tsx'
@@ -64,12 +65,12 @@ import {
 	formatShortRevision,
 } from '../viewmodels/badge-format.state.ts'
 import {
-	type ModelFilterState,
-	type ModelSortKey,
 	buildUpgradeAgentPrompt,
 	defaultSortDirection,
 	filterAndSortModels,
 	hasWeightUpdate,
+	type ModelFilterState,
+	type ModelSortKey,
 	summarizeCapabilities,
 	toggleModelSort,
 } from '../viewmodels/models.state.ts'

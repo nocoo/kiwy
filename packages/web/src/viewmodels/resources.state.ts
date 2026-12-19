@@ -1,9 +1,10 @@
 import {
 	type ActiveWorkloadSnapshot,
+	formatBytes,
 	type RuntimeTelemetryEntry,
 	type SystemTelemetryResponse,
-	formatBytes,
 } from '@kiwy/shared'
+
 import { type BadgeToneValue, memoryTone, swapUsageTone } from './badge-format.state.ts'
 import { getMemorySliceColor, getSeriesColor } from './chart-palette.state.ts'
 

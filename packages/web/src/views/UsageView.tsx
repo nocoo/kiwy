@@ -1,12 +1,12 @@
-import { type UsageEvent, formatDurationMs, formatRtfx } from '@kiwy/shared'
+import { formatDurationMs, formatRtfx, type UsageEvent } from '@kiwy/shared'
 import { Badge } from '@nocoo/basalt/components/badge'
 import { Button } from '@nocoo/basalt/components/button'
 import {
 	AXIS_CONFIG,
 	ChartFrame,
+	chartTooltipProps,
 	GRID_PROPS,
 	RESPONSIVE_CONTAINER_PROPS,
-	chartTooltipProps,
 } from '@nocoo/basalt/components/chart'
 import { Empty } from '@nocoo/basalt/components/empty'
 import { Input } from '@nocoo/basalt/components/input'
@@ -33,19 +33,20 @@ import {
 	Legend,
 	Line,
 	LineChart,
+	matchByDataKey,
 	ResponsiveContainer,
 	Tooltip,
 	XAxis,
 	YAxis,
-	matchByDataKey,
 } from 'recharts'
+
 import { CardHeading } from '../components/CardHeading.tsx'
 import { TaskTag } from '../components/StatusBadges.tsx'
 import { WorkspacePageHeader } from '../components/WorkspacePageHeader.tsx'
 import {
-	type UsageFilterState,
 	buildUsageTimeSeries,
 	filterUsageEvents,
+	type UsageFilterState,
 } from '../viewmodels/activity.state.ts'
 import {
 	formatRequestOutcome,

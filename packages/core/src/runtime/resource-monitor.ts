@@ -1,9 +1,11 @@
 import { cpus, loadavg } from 'node:os'
+
 import type {
 	RuntimeTelemetryEntry,
 	SystemTelemetryResponse,
 	TelemetrySeriesPoint,
 } from '@kiwy/shared'
+
 import type { RuntimeManager } from './runtime-manager.ts'
 import {
 	type HostMemorySnapshot,

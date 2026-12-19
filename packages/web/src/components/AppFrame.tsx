@@ -18,7 +18,8 @@ import { ThemeToggle } from '@nocoo/basalt/components/theme-toggle'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@nocoo/basalt/components/tooltip'
 import { Activity, Cpu, FlaskConical, Gauge, HardDrive, ListChecks, Mic } from '@nocoo/basalt/icons'
 import type { ReactNode } from 'react'
-import { KIWY_ROUTES, type KiwyRoute, getRouteMeta } from '../viewmodels/navigation.state.ts'
+
+import { getRouteMeta, KIWY_ROUTES, type KiwyRoute } from '../viewmodels/navigation.state.ts'
 
 const ROUTE_ICONS: Record<KiwyRoute, typeof HardDrive> = {
 	overview: HardDrive,

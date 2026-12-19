@@ -1,12 +1,12 @@
-import { type SystemTelemetryResponse, formatDurationMs } from '@kiwy/shared'
+import { formatDurationMs, type SystemTelemetryResponse } from '@kiwy/shared'
 import { Badge } from '@nocoo/basalt/components/badge'
 import { Button } from '@nocoo/basalt/components/button'
 import {
 	AXIS_CONFIG,
 	ChartFrame,
+	chartTooltipProps,
 	GRID_PROPS,
 	RESPONSIVE_CONTAINER_PROPS,
-	chartTooltipProps,
 } from '@nocoo/basalt/components/chart'
 import { Empty } from '@nocoo/basalt/components/empty'
 import { LayerCard } from '@nocoo/basalt/components/layer-card'
@@ -41,19 +41,20 @@ import {
 	ComposedChart,
 	Legend,
 	Line,
+	matchByDataKey,
 	Pie,
 	PieChart,
 	ResponsiveContainer,
 	Tooltip,
 	XAxis,
 	YAxis,
-	matchByDataKey,
 } from 'recharts'
+
 import { CardHeading } from '../components/CardHeading.tsx'
 import { RuntimeStatusBadge, TaskTag } from '../components/StatusBadges.tsx'
 import { WorkspacePageHeader } from '../components/WorkspacePageHeader.tsx'
 import { formatDriverLabel, formatResidencyLabel } from '../viewmodels/badge-format.state.ts'
-import { NEUTRAL_OTHER_COLOR, getSeriesColor } from '../viewmodels/chart-palette.state.ts'
+import { getSeriesColor, NEUTRAL_OTHER_COLOR } from '../viewmodels/chart-palette.state.ts'
 import { buildResourcesViewModel, formatTimeHms } from '../viewmodels/resources.state.ts'
 
 const MATCH_BY_TS = matchByDataKey('ts')

@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+
 import type {
 	AlignmentCapabilities,
 	AlignmentResponse,
@@ -10,6 +11,7 @@ import type {
 	SttCapabilities,
 	TurnDetectionResponse,
 } from '@kiwy/shared'
+
 import { parseWavBuffer } from '../audio/wav.ts'
 import type {
 	DriverCallContext,
@@ -31,7 +33,7 @@ import type {
 	RuntimeDriver,
 	WorkerLaunchSpec,
 } from './types.ts'
-import { WorkerHttpError, evaluateSttWarnings, normalizeSttLanguage } from './types.ts'
+import { evaluateSttWarnings, normalizeSttLanguage, WorkerHttpError } from './types.ts'
 
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>
 

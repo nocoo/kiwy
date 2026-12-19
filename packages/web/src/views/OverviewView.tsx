@@ -1,10 +1,10 @@
 import {
+	formatBytes,
 	type ModelAlias,
 	type PublicModel,
 	type PublicRuntime,
 	type SystemResources,
 	type UsageSummaryResponse,
-	formatBytes,
 } from '@kiwy/shared'
 import { Badge } from '@nocoo/basalt/components/badge'
 import { Button } from '@nocoo/basalt/components/button'
@@ -12,9 +12,9 @@ import {
 	AXIS_CONFIG,
 	BAR_RADIUS,
 	ChartFrame,
+	chartTooltipProps,
 	GRID_PROPS,
 	RESPONSIVE_CONTAINER_PROPS,
-	chartTooltipProps,
 } from '@nocoo/basalt/components/chart'
 import { Code } from '@nocoo/basalt/components/code'
 import { Empty } from '@nocoo/basalt/components/empty'
@@ -27,12 +27,13 @@ import {
 	BarChart,
 	CartesianGrid,
 	Cell,
+	matchByDataKey,
 	ResponsiveContainer,
 	Tooltip,
 	XAxis,
 	YAxis,
-	matchByDataKey,
 } from 'recharts'
+
 import { CardHeading } from '../components/CardHeading.tsx'
 import { TaskTag } from '../components/StatusBadges.tsx'
 import { WorkspacePageHeader } from '../components/WorkspacePageHeader.tsx'

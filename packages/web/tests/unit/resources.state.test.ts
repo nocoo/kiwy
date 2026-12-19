@@ -1,12 +1,14 @@
 import { describe, expect, test } from 'bun:test'
+
 import type { SystemTelemetryResponse } from '@kiwy/shared'
+
 import {
 	CHROMATIC_CHART_PALETTE,
-	NEUTRAL_FREE_COLOR,
-	NEUTRAL_OTHER_COLOR,
 	getDiskSliceColor,
 	getMemorySliceColor,
 	getSeriesColor,
+	NEUTRAL_FREE_COLOR,
+	NEUTRAL_OTHER_COLOR,
 } from '../../src/viewmodels/chart-palette.state.ts'
 import {
 	buildResourcesViewModel,

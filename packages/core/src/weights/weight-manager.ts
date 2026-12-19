@@ -1,15 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto'
 import {
-	constants,
 	closeSync,
+	constants,
 	copyFileSync,
 	existsSync,
 	lstatSync,
 	mkdirSync,
 	openSync,
+	readdirSync,
 	readFileSync,
 	readSync,
-	readdirSync,
 	realpathSync,
 	renameSync,
 	rmSync,
@@ -17,8 +17,10 @@ import {
 	unlinkSync,
 } from 'node:fs'
 import { join, relative } from 'node:path'
+
 import type { DiskBreakdown, WeightSourceKind } from '@kiwy/shared'
 import { isValidLogicalId } from '@kiwy/shared'
+
 import type { KiwyDatabase, WeightAssetRow } from '../db/database.ts'
 import type { KiwyHomePaths } from '../home.ts'
 import { resolveInside } from '../home.ts'

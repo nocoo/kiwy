@@ -1,7 +1,35 @@
+[fmt]
+useTabs = true
+printWidth = 100
+singleQuote = true
+semi = false
+sortImports = true
+ignorePatterns = [
+	"**/*.md",
+	"**/*.toml",
+	"**/*.yml",
+	"**/*.yaml",
+	"bun.lock",
+	".github/workflows/**",
+	"data/**",
+	"coverage/**",
+	"dist/**",
+	"packages/web/dist/**",
+	"playwright-report/**",
+	"test-results/**",
+]
+
+[lint]
+maxWarnings = 0
+
+[lint.rules]
+"bun:test/no-focused-tests" = "error"
+"bun:test/no-disabled-tests" = "error"
+
 [test]
 coverageSkipTestFiles = true
 coverageReporter = ["text", "lcov"]
-coverageThreshold = { lines = 0.90, functions = 0.85 }
+coverageDir = "./coverage"
 coveragePathIgnorePatterns = [
 	"**/node_modules/**",
 	"**/*.d.ts",

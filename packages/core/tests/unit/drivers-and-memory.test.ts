@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+
 import { createSyntheticWav } from '../../src/audio/wav.ts'
 import { BUILTIN_CATALOG, findCatalogSpecByAssetId } from '../../src/catalog.ts'
 import type { ModelRow, RuntimeRow } from '../../src/db/database.ts'
@@ -15,7 +16,6 @@ import {
 } from '../../src/drivers/http-drivers.ts'
 import { DriverRegistry } from '../../src/drivers/registry.ts'
 import {
-	WorkerHttpError,
 	estimateTokenCount,
 	evaluateSttWarnings,
 	formatSrt,
@@ -24,6 +24,7 @@ import {
 	parseAlignmentUnits,
 	parseAudioDecisionQueries,
 	parseChatMessages,
+	WorkerHttpError,
 } from '../../src/drivers/types.ts'
 import { resolveKiwyHome } from '../../src/home.ts'
 import {

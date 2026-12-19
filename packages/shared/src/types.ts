@@ -1,11 +1,5 @@
 export type ModelTask =
-	| 'stt'
-	| 'tts'
-	| 'alignment'
-	| 'diarization'
-	| 'audio_decision'
-	| 'audio_chat'
-	| 'turn_detection'
+	'stt' | 'tts' | 'alignment' | 'diarization' | 'audio_decision' | 'audio_chat' | 'turn_detection'
 
 export type DriverKind =
 	| 'mlx-whisper'

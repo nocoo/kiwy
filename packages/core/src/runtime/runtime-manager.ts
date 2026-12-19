@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
 import { join } from 'node:path'
+
 import type { ActiveWorkloadSnapshot, ModelTask, PublicRuntime, RuntimeStatus } from '@kiwy/shared'
+
 import type { KiwyDatabase, ModelRow, RuntimeRow, WeightAssetRow } from '../db/database.ts'
 import type { DriverRegistry } from '../drivers/registry.ts'
 import type { DriverCallContext, WorkerLaunchSpec } from '../drivers/types.ts'
@@ -578,9 +580,9 @@ export class RuntimeManager {
 				state.loadedModels.push(model.id)
 			}
 			if (!driver.inProcess && state.vramMb <= 0) {
-				const health = await this.probeHealth(callCtx.baseUrl).catch(
-					(): HealthProbeResult => ({ ok: false }),
-				)
+				const health = await this.probeHealth(callCtx.baseUrl).catch((): HealthProbeResult => ({
+					ok: false,
+				}))
 				state.vramMb = health.vramMb && health.vramMb > 0 ? health.vramMb : runtime.estResidentMb
 			}
 			state.status = 'ready'

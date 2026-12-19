@@ -1,5 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { chmodSync } from 'node:fs'
+
 import type {
 	DriverKind,
 	JobStatus,

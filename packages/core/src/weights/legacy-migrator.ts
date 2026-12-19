@@ -1,11 +1,13 @@
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+
 import type { LegacyAssetCandidate, LegacyMigrationReport } from '@kiwy/shared'
+
 import { findCatalogSpecByAssetId } from '../catalog.ts'
 import type { KiwyDatabase } from '../db/database.ts'
 import type { VoiceManager } from '../voices/voice-manager.ts'
-import { type WeightManager, computeDeduplicatedSizeBytes } from './weight-manager.ts'
+import { computeDeduplicatedSizeBytes, type WeightManager } from './weight-manager.ts'
 
 interface LegacyWeightSourceSpec {
 	assetId: string

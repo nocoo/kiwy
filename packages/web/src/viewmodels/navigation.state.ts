@@ -1,11 +1,5 @@
 export type KiwyRoute =
-	| 'overview'
-	| 'playground'
-	| 'jobs'
-	| 'usage'
-	| 'models'
-	| 'voices'
-	| 'resources'
+	'overview' | 'playground' | 'jobs' | 'usage' | 'models' | 'voices' | 'resources'
 
 export interface RouteMeta {
 	route: KiwyRoute

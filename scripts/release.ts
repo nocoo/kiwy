@@ -43,7 +43,7 @@ if (!dryRun && dirty) {
 	process.exit(1)
 }
 
-let lastTag = ''
+let lastTag: string
 try {
 	lastTag = readGit(['describe', '--tags', '--abbrev=0'])
 } catch {

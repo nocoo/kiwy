@@ -28,7 +28,8 @@ Docs: [README](README.md) · [Architecture](docs/01-architecture.md) · [Protoco
 
 Follows `system1-quality` ([quality-slots.yml](.github/workflows/quality-slots.yml); local-only, no CD).
 
-- `L1 Unit`: `90/85` per-file on core + ViewModels (excludes `.tsx`, types, barrels, mock), plus mock Python worker tests.
+- `S2 Lint`: native `bun lint` lacks Biome's `css/*`, `html/*`, `performance/noDelete`, and `security.noSecrets` rules (secret scanning is enforced by G1 `gitleaks`).
+- `L1 Unit`: aggregate `90/90` lines/functions via `base-ci` `bun-test` (`lcov_gate.ts`, no `BRF/BRH` branch records in Bun LCOV) on core, shared, and ViewModels (excludes `.tsx`, types, barrels, CLI entrypoint, `mock.ts`, and `services/`), plus mock Python worker tests.
 - `L2 Runtime`: `N/A` (Bun local daemon); real MLX smoke and legacy migration are `manual`.
 
 ## Skills

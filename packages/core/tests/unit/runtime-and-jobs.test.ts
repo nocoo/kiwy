@@ -2,18 +2,19 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+
 import { createSyntheticWav } from '../../src/audio/wav.ts'
 import { seedMockCatalog } from '../../src/catalog.ts'
 import { KiwyDatabase } from '../../src/db/database.ts'
 import { DriverRegistry } from '../../src/drivers/registry.ts'
-import { type KiwyHomePaths, ensureKiwyHome } from '../../src/home.ts'
+import { ensureKiwyHome, type KiwyHomePaths } from '../../src/home.ts'
 import { JobManager, splitLongformText } from '../../src/jobs/job-manager.ts'
 import {
+	defaultProbeHealth,
+	defaultSpawnProcess,
 	type ManagedProcess,
 	MemoryBudgetError,
 	RuntimeManager,
-	defaultProbeHealth,
-	defaultSpawnProcess,
 } from '../../src/runtime/runtime-manager.ts'
 import { WeightManager } from '../../src/weights/weight-manager.ts'
 

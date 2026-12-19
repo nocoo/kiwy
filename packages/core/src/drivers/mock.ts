@@ -12,6 +12,7 @@ import type {
 	TurnDetectionChunk,
 	TurnDetectionEvent,
 } from '@kiwy/shared'
+
 import { createSyntheticWav, parseWavBuffer } from '../audio/wav.ts'
 import type {
 	DriverCallContext,
@@ -33,7 +34,7 @@ import type {
 	RuntimeDriver,
 	WorkerLaunchSpec,
 } from './types.ts'
-import { WorkerHttpError, evaluateSttWarnings, normalizeSttLanguage } from './types.ts'
+import { evaluateSttWarnings, normalizeSttLanguage, WorkerHttpError } from './types.ts'
 
 export class MockRuntimeDriver implements RuntimeDriver {
 	readonly kind = 'mock' as const
@@ -57,7 +58,7 @@ export class MockRuntimeDriver implements RuntimeDriver {
 			wordTimestamps: req.wordTimestamps,
 		})
 
-		let durationSec = 1.0
+		let durationSec: number
 		try {
 			const info = parseWavBuffer(req.audioBytes)
 			durationSec = Math.max(0.05, info.durationMs / 1000)
@@ -137,7 +138,7 @@ export class MockRuntimeDriver implements RuntimeDriver {
 		const resolutionMs = caps.resolutionMs || 80
 		const maxDurationSec = caps.maxDurationSec || 300
 
-		let durationSec = 1.0
+		let durationSec: number
 		try {
 			const info = parseWavBuffer(req.audioBytes)
 			durationSec = Math.max(0.08, info.durationMs / 1000)
@@ -211,7 +212,7 @@ export class MockRuntimeDriver implements RuntimeDriver {
 	): Promise<NormalizedAudioDecisionResult> {
 		const caps = ctx.model.capabilities as AudioDecisionCapabilities
 		const maxDurationSec = caps.maxDurationSec || 30
-		let durationSec = 1.0
+		let durationSec: number
 		try {
 			const info = parseWavBuffer(req.audioBytes)
 			durationSec = Math.max(0.1, info.durationMs / 1000)
@@ -265,7 +266,7 @@ export class MockRuntimeDriver implements RuntimeDriver {
 		req: NormalizedDiarizationRequest,
 		ctx: DriverCallContext,
 	): Promise<NormalizedDiarizationResult> {
-		let durationMs = 1000
+		let durationMs: number
 		try {
 			durationMs = Math.max(200, parseWavBuffer(req.audioBytes).durationMs)
 		} catch {
@@ -357,7 +358,7 @@ export class MockRuntimeDriver implements RuntimeDriver {
 		req: NormalizedTurnDetectionRequest,
 		ctx: DriverCallContext,
 	): Promise<NormalizedTurnDetectionResult> {
-		let durationMs = 1000
+		let durationMs: number
 		try {
 			durationMs = Math.max(320, parseWavBuffer(req.audioBytes).durationMs)
 		} catch {

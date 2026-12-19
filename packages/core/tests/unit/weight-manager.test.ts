@@ -10,12 +10,13 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+
 import { KiwyDatabase } from '../../src/db/database.ts'
-import { type KiwyHomePaths, ensureKiwyHome } from '../../src/home.ts'
+import { ensureKiwyHome, type KiwyHomePaths } from '../../src/home.ts'
 import {
-	WeightManager,
 	computeDeduplicatedDirStats,
 	computeDiskBreakdown,
+	WeightManager,
 } from '../../src/weights/weight-manager.ts'
 
 describe('WeightManager lifecycle, deduplicated disk accounting, and GC', () => {

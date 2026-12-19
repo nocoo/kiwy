@@ -1,6 +1,6 @@
-@import "@nocoo/basalt/fonts.css";
-@import "@nocoo/basalt/styles";
-@import "tailwindcss";
+@import '@nocoo/basalt/fonts.css';
+@import '@nocoo/basalt/styles';
+@import 'tailwindcss';
 
 @layer base {
 	html,
@@ -16,7 +16,7 @@
 }
 
 @layer components {
-	[data-slot="badge"] {
+	[data-slot='badge'] {
 		white-space: nowrap;
 	}
 }

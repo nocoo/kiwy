@@ -1,4 +1,5 @@
 import {
+	formatBytes,
 	type LiveHealthResponse,
 	type ModelAlias,
 	type PublicJobRecord,
@@ -9,7 +10,6 @@ import {
 	type SystemTelemetryResponse,
 	type UsageEvent,
 	type UsageSummaryResponse,
-	formatBytes,
 } from '@kiwy/shared'
 import { Toaster } from '@nocoo/basalt/components/toast'
 import { TooltipProvider } from '@nocoo/basalt/components/tooltip'
@@ -33,6 +33,7 @@ import {
 import { AccentProvider } from '@nocoo/basalt/providers/accent'
 import { ThemeProvider } from '@nocoo/basalt/providers/theme'
 import { useCallback, useEffect, useState } from 'react'
+
 import rootPkg from '../../../package.json'
 import { AppFrame } from './components/AppFrame.tsx'
 import { notify } from './components/notify.tsx'

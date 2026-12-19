@@ -90,8 +90,7 @@ kiwy/
 ├── AGENTS.md                         # system1 v3 Profile A 紧凑契约（英文）
 ├── README.md                         # 中文项目总览（英文版位于 docs/README.en.md）
 ├── Retrospective.md                  # 事故复盘记录
-├── biome.json                        # Biome 0-warning 规则
-├── bunfig.toml                       # Bun test 与 90/85 覆盖率门槛
+├── bunfig.toml                       # Bun fmt/lint/test 配置（替代 biome.json）
 ├── osv-scanner.toml                  # G2 依赖漏洞扫描配置
 ├── playwright.config.ts              # L4 单一 Desktop Chromium E2E 配置
 ├── package.json                      # 唯一权威 X.Y.Z 版本与根脚本
@@ -101,7 +100,7 @@ kiwy/
 │   └── pre-push                      # Detached worktree：G1/G2/B1/L3/P1/L4
 ├── .github/workflows/
 │   ├── pipeline.yml                  # 统一入口（纯本地应用，无远端 CD）
-│   └── quality-slots.yml             # system1-quality 12 槽位编排（base-ci v2026.27）
+│   └── quality-slots.yml             # system1-quality 12 槽位编排（base-ci v2026.28）
 ├── docs/
 │   ├── README.en.md                  # 英文对等 README
 │   ├── 01-architecture.md

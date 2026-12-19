@@ -15,6 +15,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@nocoo/basalt/componen
 import { Textarea } from '@nocoo/basalt/components/textarea'
 import { Play, Volume2, Waves } from '@nocoo/basalt/icons'
 import { useState } from 'react'
+
 import { CardHeading } from '../components/CardHeading.tsx'
 import { WorkspacePageHeader } from '../components/WorkspacePageHeader.tsx'
 import type { SttPlaygroundResult, TtsPlaygroundResult } from '../services/api-client.ts'
@@ -44,11 +45,7 @@ export function PlaygroundView({
 		speed: number
 		instructions: string
 	}) => Promise<TtsPlaygroundResult>
-	onSubmitLongform: (params: {
-		model: string
-		voice: string
-		input: string
-	}) => Promise<void>
+	onSubmitLongform: (params: { model: string; voice: string; input: string }) => Promise<void>
 }) {
 	const sttModels = models.filter((m) => m.task === 'stt')
 	const ttsModels = models.filter((m) => m.task === 'tts')

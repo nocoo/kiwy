@@ -3,22 +3,26 @@
 	"version": "0.1.2",
 	"private": true,
 	"type": "module",
-	"packageManager": "bun@1.4.0",
-	"workspaces": ["packages/*"],
+	"packageManager": "bun@1.5.0",
+	"workspaces": [
+		"packages/*"
+	],
 	"scripts": {
 		"kiwy": "bun run packages/core/src/cli/index.ts",
 		"hooks:install": "git config core.hooksPath .githooks",
 		"runtimes:setup": "bash scripts/setup-runtimes.sh",
-		"typecheck": "tsc --noEmit",
-		"lint": "biome check --error-on-warnings .",
+		"typecheck": "bun check --no-script",
+		"lint": "bun lint --no-script --max-warnings=0",
+		"lint:fix": "bun lint --no-script --fix",
 		"lint:python": "python3 -m py_compile workers/mlx-whisper/worker.py workers/mlx-audio-stt/worker.py workers/mlx-audio-aligner/worker.py workers/mlx-audio-jev/worker.py workers/mlx-audio-diarizer/worker.py workers/mlx-audio-diarizer/speaker_registry.py workers/mlx-audio-diarizer/turn_tracker.py workers/fish-drama/worker.py workers/mlx-audio-tts/worker.py workers/mlx-fish-thinker/worker.py workers/mlx-fish-thinker/audio_encoder.py workers/mlx-fish-thinker/fish_mel.py workers/mlx-fish-atd/worker.py workers/mlx-fish-atd/atd_mlx.py workers/mlx-fish-atd/audio_mel.py workers/mlx-fish-atd/decode_chain.py workers/tests/test_workers.py",
-		"format": "biome check --write .",
-		"check": "biome check --error-on-warnings . && tsc --noEmit",
+		"format": "bun fmt --check --no-script",
+		"format:write": "bun fmt --no-script",
+		"check": "bun fmt --check --no-script && bun lint --no-script --max-warnings=0 && bun check --no-script",
 		"dev": "bun run scripts/dev.ts",
 		"dev:daemon": "bun --watch packages/core/src/cli/index.ts serve --port 37070",
 		"dev:web": "bun run --cwd packages/web dev",
 		"build": "bun run --cwd packages/web build",
-		"test:unit": "bun test packages/core/tests/unit packages/web/tests/unit packages/shared/tests/unit --coverage",
+		"test:unit": "bun test packages/core/tests/unit packages/web/tests/unit packages/shared/tests/unit --coverage --coverage-reporter=text --coverage-reporter=lcov --coverage-dir=coverage",
 		"test:workers": "python3 -m unittest discover -s workers/tests -v",
 		"test:integration": "bun test packages/core/tests/integration",
 		"test:e2e": "bunx playwright test",
@@ -26,9 +30,7 @@
 		"release": "bun run scripts/release.ts"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "1.9.4",
 		"@playwright/test": "1.65.1",
-		"@types/bun": "^1.2.4",
-		"typescript": "^5.8.2"
+		"@types/bun": "^1.2.4"
 	}
 }

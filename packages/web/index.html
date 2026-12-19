@@ -8,19 +8,19 @@
 		<link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180" />
 		<title>Kiwy — Local STT & TTS Gateway</title>
 		<script>
-			(() => {
-				let stored = null;
+			;(() => {
+				let stored = null
 				try {
-					stored = window.localStorage.getItem('theme');
+					stored = window.localStorage.getItem('theme')
 				} catch {
 					// Fallback cleanly to system preference when storage is blocked
 				}
-				const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-				const isDark = stored === 'dark' || (stored !== 'light' && prefersDark);
-				document.documentElement.classList.toggle('dark', isDark);
-				document.documentElement.classList.toggle('light', !isDark);
-				document.documentElement.dataset.mode = isDark ? 'dark' : 'light';
-			})();
+				const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
+				const isDark = stored === 'dark' || (stored !== 'light' && prefersDark)
+				document.documentElement.classList.toggle('dark', isDark)
+				document.documentElement.classList.toggle('light', !isDark)
+				document.documentElement.dataset.mode = isDark ? 'dark' : 'light'
+			})()
 		</script>
 	</head>
 	<body>

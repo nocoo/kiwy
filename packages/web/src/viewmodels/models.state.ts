@@ -1,4 +1,4 @@
-import { type PublicModel, type RuntimeStatus, type WeightStatus, isColdModel } from '@kiwy/shared'
+import { isColdModel, type PublicModel, type RuntimeStatus, type WeightStatus } from '@kiwy/shared'
 
 export type SemanticTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger'
 export type ModelSortKey = 'type' | 'name' | 'size' | 'calls'
