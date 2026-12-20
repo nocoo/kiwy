@@ -2,6 +2,12 @@
 
 All notable changes to Kiwy are documented in this file.
 
+## [0.1.4] - 2026-12-20
+
+### Changed
+
+- Upgrade `@nocoo/basalt` to `3.7.0` and adopt structured `SidebarItem` and static `SidebarCard` controls in `AppFrame` (`9ffe099`).
+
 ## [0.1.3] - 2026-12-19
 
 ### Changed

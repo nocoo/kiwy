@@ -11,18 +11,18 @@
     },
     "packages/core": {
       "name": "@kiwy/core",
-      "version": "0.1.3",
+      "version": "0.1.4",
       "dependencies": {
         "@kiwy/shared": "workspace:*",
       },
     },
     "packages/shared": {
       "name": "@kiwy/shared",
-      "version": "0.1.3",
+      "version": "0.1.4",
     },
     "packages/web": {
       "name": "@kiwy/web",
-      "version": "0.1.3",
+      "version": "0.1.4",
       "dependencies": {
         "@kiwy/shared": "workspace:*",
         "@nocoo/basalt": "3.7.0",
