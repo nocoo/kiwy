@@ -5,17 +5,16 @@ import {
 	ContentIsland,
 	Sidebar,
 	SidebarBrand,
+	SidebarCard,
 	SidebarFooter,
 	SidebarGroup,
 	SidebarHeader,
-	SidebarIconItem,
 	SidebarItem,
 	SidebarNav,
 	SidebarProvider,
 	SidebarToggle,
 } from '@nocoo/basalt/components/sidebar'
 import { ThemeToggle } from '@nocoo/basalt/components/theme-toggle'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@nocoo/basalt/components/tooltip'
 import { Activity, Cpu, FlaskConical, Gauge, HardDrive, ListChecks, Mic } from '@nocoo/basalt/icons'
 import type { ReactNode } from 'react'
 
@@ -52,45 +51,20 @@ export function AppFrame({
 
 	const renderGroup = (group: 'workspace' | 'assets', label: string) => {
 		const items = KIWY_ROUTES.filter((item) => item.group === group)
-		if (collapsed) {
-			return items.map((item) => {
-				const Icon = ROUTE_ICONS[item.route]
-				return (
-					<Tooltip key={item.route} delayDuration={0}>
-						<TooltipTrigger asChild>
-							<SidebarIconItem
-								active={activeRoute === item.route}
-								aria-label={item.label}
-								onClick={() => onNavigate(item.route)}
-							>
-								<Icon className="size-basalt-icon-lg shrink-0" />
-							</SidebarIconItem>
-						</TooltipTrigger>
-						<TooltipContent side="right" sideOffset={8}>
-							{item.label}
-						</TooltipContent>
-					</Tooltip>
-				)
-			})
-		}
-
 		return (
 			<SidebarGroup key={group} label={label} defaultOpen>
-				<div className="flex flex-col gap-basalt-nav-gap">
-					{items.map((item) => {
-						const Icon = ROUTE_ICONS[item.route]
-						return (
-							<SidebarItem
-								key={item.route}
-								active={activeRoute === item.route}
-								onClick={() => onNavigate(item.route)}
-							>
-								<Icon className="size-basalt-icon-lg shrink-0" />
-								<span className="flex-1 truncate text-left">{item.label}</span>
-							</SidebarItem>
-						)
-					})}
-				</div>
+				{items.map((item) => {
+					const Icon = ROUTE_ICONS[item.route]
+					return (
+						<SidebarItem
+							key={item.route}
+							icon={<Icon className="size-basalt-icon-lg shrink-0" />}
+							label={item.label}
+							active={activeRoute === item.route}
+							onClick={() => onNavigate(item.route)}
+						/>
+					)
+				})}
 			</SidebarGroup>
 		)
 	}
@@ -124,12 +98,12 @@ export function AppFrame({
 					</SidebarNav>
 					{!collapsed && (
 						<SidebarFooter className="px-2 pt-1 pb-2.5">
-							<div className="flex flex-col items-start gap-1.5 rounded-basalt-md border border-basalt-border/60 bg-basalt-background/60 px-2.5 py-2 text-basalt-xs text-basalt-muted-foreground">
+							<SidebarCard className="flex flex-col items-start gap-1.5 px-2.5 py-2 text-basalt-xs text-basalt-muted-foreground">
 								<span className="font-mono tabular-nums">127.0.0.1:37070</span>
 								<Badge tone={mockWorkers ? 'warning' : 'success'} dot className="whitespace-nowrap">
 									{mockWorkers ? 'Mock Workers' : 'Local MLX'}
 								</Badge>
-							</div>
+							</SidebarCard>
 						</SidebarFooter>
 					)}
 				</Sidebar>
