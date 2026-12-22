@@ -1,6 +1,6 @@
 [project]
 name = "kiwy-worker-mlx-fish-thinker"
-version = "0.1.4"
+version = "0.2.0"
 description = "Standardized Kiwy Fish Audio Realtime1-Mini-Thinker (MLX) audio reasoning worker"
 requires-python = ">=3.11"
 dependencies = [

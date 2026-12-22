@@ -2,6 +2,22 @@
 
 All notable changes to Kiwy are documented in this file.
 
+## [0.2.0] - 2026-12-22
+
+### Added
+
+- **Sample-Indexed Diarization Batches & ECAPA-TDNN Voice Verifier**: Upgraded `mlx-audio-diarizer` to emit sample-indexed activity intervals (`[lo, hi, run]`) with epoch-qualified slot keys (`e{epoch}:s{slot}`) over both batch (`POST /v1/audio/diarization`) and realtime binary streaming (`WS /v1/audio/diarization/realtime`), paired with an ECAPA-TDNN (`SpeechBrain-ECAPA-VoxCeleb-20M-MLX`) voice verifier for cross-epoch speaker persistence, overlap quarantine, and 3-way conflict resolution (`f2e47bc`, `d49587d`, `7de52a0`).
+- **Low-Memory Dual-Port Production Starter**: Added `scripts/start.ts` (`bun --smol scripts/start.ts`) serving both the API daemon (`:37070`) and pre-built Web UI (`:7070`) in a single process (`fe1c330`).
+- **Auto-Refresh Runtime State on Unload**: Automatically refresh Web UI runtime status when workers unload (`8e07c3c`).
+
+### Performance
+
+- Cut idle polling frequency and cache runtime disk footprint calculations in `WeightManager` (`fac1105`).
+
+### Fixed
+
+- Reap idle MLX runtimes on a periodic 5-minute sweep timer and expanded HTTP/WebSocket unit test coverage to `99.0%` functions / `98.5%` lines (`a786cbc`).
+
 ## [0.1.4] - 2026-12-20
 
 ### Changed
