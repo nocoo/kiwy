@@ -806,6 +806,68 @@ class StandardizedWorkersTest(unittest.TestCase):
         self.assertEqual(ov_assigns.get("e0:s1"), None)
         self.assertIn("e0:s0", ov_assigns)
         self.assertIn("e0:s1", ov_assigns)
+        # Subsequent solo speech by revoked/quarantined s0 MUST NOT reuse old spans OR seed a new centroid
+        post_ov = lo_be.feed_pcm(lo_sess, [0.9] * 4800, 11_200, lo_v)
+        self.assertIsNone(lo_v.assignment_for("e0:s0"))
+        self.assertEqual(lo_v.voice_ids(), [])
+        self.assertFalse(
+            any(v is not None for b in post_ov for r, v in b.assignments if r == "e0:s0")
+        )
+
+        # 5b. Three-way simultaneous overlap (A+B+C all sharing V) revokes ALL THREE in one batch (R2 #2)
+        class ThreeWayOverlapModel:
+            config = SimpleNamespace(
+                output_subsampling_factor=1,
+                processor_config=SimpleNamespace(hop_length=160),
+            )
+
+            def init_streaming_state(self):
+                return SimpleNamespace(buf=[], frames_processed=0, finished=False)
+
+            def feed(self, audio, state, sample_rate=16000, *, final=False, **_kwargs):
+                state.buf.extend(audio)
+                hop = 160
+                n_frames = len(state.buf) // hop
+                probs = []
+                for _ in range(n_frames):
+                    frame = state.buf[:hop]
+                    del state.buf[:hop]
+                    m = sum(frame) / hop
+                    if m > 0.8:
+                        probs.append([0.95, 0.02, 0.02])
+                    elif m > 0.6:
+                        probs.append([0.02, 0.95, 0.02])
+                    elif m > 0.4:
+                        probs.append([0.02, 0.02, 0.95])
+                    else:
+                        probs.append([0.85, 0.85, 0.85])  # 3-way simultaneous overlap!
+                    state.frames_processed += 1
+                state.finished = final
+                return SimpleNamespace(speaker_probs=probs), state
+
+        tw_be = mod.NemotronStreamingBackend(
+            weight_dir="/tmp/nemotron",
+            model_id="nemotron-3-diarization-8bit",
+            loader_fn=lambda _w: ThreeWayOverlapModel(),
+            embed_fn=lambda _a, _sr: [1.0, 0.0, 0.0],
+        )
+        tw_sess = tw_be.create_session(16000)
+        tw_v = mod.VoiceVerifier(
+            prefix="remote", embed_fn=lambda _a, _sr: [1.0, 0.0, 0.0], min_excerpt_samples=3200
+        )
+        tw_be.feed_pcm(tw_sess, [0.9] * 4800, 0, tw_v)
+        tw_be.feed_pcm(tw_sess, [0.7] * 4800, 4800, tw_v)
+        tw_be.feed_pcm(tw_sess, [0.5] * 4800, 9600, tw_v)
+        self.assertEqual(tw_v.assignment_for("e0:s0"), "remote-1")
+        self.assertEqual(tw_v.assignment_for("e0:s1"), "remote-1")
+        self.assertEqual(tw_v.assignment_for("e0:s2"), "remote-1")
+        tw_ov = tw_be.feed_pcm(tw_sess, [0.1] * 1600, 14_400, tw_v)
+        tw_assigns = dict(tw_ov[-1].assignments)
+        for rid in ("e0:s0", "e0:s1", "e0:s2"):
+            self.assertIn(rid, tw_assigns)
+            self.assertIsNone(tw_assigns[rid])
+            self.assertIsNone(tw_v.assignment_for(rid))
+        self.assertEqual(tw_v.voice_ids(), [])
 
         # 6. Blocked competitors participate in margin & novelty checks (Finding 6)
         # Setup: allowed voice [1, 0], blocked voice [0, 1]. Query [0.70, 0.69] normalized -> cos ~0.712 vs ~0.702 (margin 0.01 < 0.08)
@@ -877,6 +939,46 @@ class StandardizedWorkersTest(unittest.TestCase):
         self.assertEqual(res_big, res_small)
         self.assertTrue(any(run.startswith("e0:") and v == "remote-1" for _, _, run, v in res_big))
         self.assertTrue(any(run.startswith("e1:") for _, _, run, _ in res_big))
+
+        # 7b. Sparse speech at exact 60s ring eviction boundary (R2 #4):
+        # Clean speech at [0, 1.0s) and [59.4s, 59.9s) with rotation disabled must yield identical
+        # verification whether packetized at 59.92s boundary or across a 59.70s..60.18s 480ms slice!
+        sparse_total = int(60.5 * 16_000)
+        sparse_pcm = [0.0] * sparse_total
+        for idx in range(0, 16_000):
+            sparse_pcm[idx] = 0.9
+        for idx in range(int(59.4 * 16_000), int(59.9 * 16_000)):
+            sparse_pcm[idx] = 0.9
+
+        def run_sparse(boundaries: list[int]):
+            be_s = mod.NemotronStreamingBackend(
+                weight_dir="/tmp/nemotron",
+                model_id="nemotron-3-diarization-8bit",
+                recycle_frames=1_000_000,
+                loader_fn=lambda _w: FakeNemotronModel(),
+                embed_fn=fake_embed,
+            )
+            sess_s = be_s.create_session(16000)
+            v_s = mod.VoiceVerifier(prefix="remote", embed_fn=fake_embed, min_excerpt_samples=24_000)
+            all_b = []
+            prev = 0
+            for end in boundaries:
+                all_b.extend(be_s.feed_pcm(sess_s, sparse_pcm[prev:end], prev, v_s))
+                prev = end
+            if prev < len(sparse_pcm):
+                all_b.extend(be_s.feed_pcm(sess_s, sparse_pcm[prev:], prev, v_s))
+            all_b.extend(be_s.flush(sess_s, v_s))
+            return v_s.assignment_for("e0:s0"), [
+                (lo, hi, run, v_s.assignment_for(run))
+                for lo, hi, run in mod._merge_activity_intervals([a for b in all_b for a in b.activity])
+            ]
+
+        # Packetization A ends right at 59.92s; Packetization B feeds 59.70s..60.18s in one 480ms slice
+        sp_v_a, sp_act_a = run_sparse([int(59.92 * 16_000), sparse_total])
+        sp_v_b, sp_act_b = run_sparse([int(59.70 * 16_000), int(60.18 * 16_000), sparse_total])
+        self.assertEqual(sp_v_a, "remote-1")
+        self.assertEqual(sp_v_b, "remote-1")
+        self.assertEqual(sp_act_a, sp_act_b)
 
         # 8. Flush followed by contiguous PCM never backdates subsequent samples (Finding 8)
         fl_be = mod.NemotronStreamingBackend(

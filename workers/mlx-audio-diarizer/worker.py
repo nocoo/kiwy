@@ -29,8 +29,9 @@ from voice_verifier import (  # noqa: E402
 DEFAULT_PRESET = "very_low"
 DEFAULT_RECYCLE_FRAMES = 270_000  # 45 minutes at 10ms hop
 DEFAULT_HOP_SAMPLES = 160  # 10ms at 16 kHz
-RING_BUFFER_MAX_SAMPLES = 16_000 * 60  # 60s bounded mono PCM ring per session
+RING_BUFFER_MAX_SAMPLES = 16_000 * 60  # 60s logical PCM retention window per scored frame
 INTERNAL_FEED_CHUNK_SAMPLES = 7_680  # 480ms internal feed step for packet-size invariance
+RING_BUFFER_PHYSICAL_SAMPLES = RING_BUFFER_MAX_SAMPLES + INTERNAL_FEED_CHUNK_SAMPLES + 32_000
 ACTIVE_THRESHOLD = 0.5
 CLEAN_SOLO_THRESHOLD = 0.7
 CLEAN_OTHER_MAX = 0.2
@@ -111,7 +112,7 @@ def current_vram_mb(loaded: bool) -> float:
 class _PcmRingBuffer:
     """Bounded absolute-sample-indexed mono float32 ring for clean ECAPA excerpt slicing."""
 
-    def __init__(self, max_samples: int = RING_BUFFER_MAX_SAMPLES) -> None:
+    def __init__(self, max_samples: int = RING_BUFFER_PHYSICAL_SAMPLES) -> None:
         self._max_samples = max(16_000, int(max_samples))
         self._start_sample = 0
         self._samples: list[float] = []
@@ -151,16 +152,27 @@ class _PcmRingBuffer:
             return []
         return self._samples[s0 - self._start_sample : s1 - self._start_sample]
 
-    def slice_spans(self, spans: Sequence[tuple[int, int]], max_samples: int) -> list[float]:
+    def slice_spans(
+        self,
+        spans: Sequence[tuple[int, int]],
+        max_samples: int,
+        *,
+        min_sample: int = 0,
+        max_sample: int | None = None,
+    ) -> list[float]:
         if not spans or max_samples <= 0 or not self._samples:
             return []
         chunks: list[list[float]] = []
         remaining = max_samples
-        # Prefer the most recent clean spans when capping at max_samples
+        # Prefer the most recent clean spans inside the exact [min_sample, max_sample] logical window
         for lo, hi in reversed(spans):
             if remaining <= 0:
                 break
-            seg = self.slice_range(lo, hi)
+            eff_lo = max(lo, min_sample)
+            eff_hi = min(hi, max_sample) if max_sample is not None else hi
+            if eff_hi <= eff_lo:
+                continue
+            seg = self.slice_range(eff_lo, eff_hi)
             if not seg:
                 continue
             if len(seg) > remaining:
@@ -354,9 +366,10 @@ class NemotronStreamingBackend:
                 revoked = verifier.record_simultaneous(_run_id(s) for s in active_spks)
                 for rid in revoked:
                     updated_assignments[rid] = None
-                    cur_clean = session.clean_samples_by_run.get(rid, 0)
-                    step_clean = max(hop, min_req // 3)
-                    session.next_verify_milestone_by_run[rid] = max(min_req, cur_clean + step_clean)
+                    # Discard revoked pre-conflict evidence and require a full fresh excerpt before re-evaluation
+                    session.clean_spans_by_run.pop(rid, None)
+                    session.clean_samples_by_run.pop(rid, None)
+                    session.next_verify_milestone_by_run[rid] = min_req
 
             # Evaluate clean solo spans & ECAPA milestones chronologically for packet-size invariance
             for spk in range(n_spk):
@@ -376,7 +389,14 @@ class NemotronStreamingBackend:
 
                 target = session.next_verify_milestone_by_run.get(rid, min_req)
                 if target is not None and total_clean >= target:
-                    excerpt = session.pcm_ring.slice_spans(spans, max_req)
+                    # Enforce exact logical 60s retention window relative to this scored frame_hi
+                    logical_min = max(0, frame_hi - RING_BUFFER_MAX_SAMPLES)
+                    excerpt = session.pcm_ring.slice_spans(
+                        spans,
+                        max_req,
+                        min_sample=logical_min,
+                        max_sample=frame_hi,
+                    )
                     if len(excerpt) >= min_req:
                         voice = verifier.observe_clean_excerpt(rid, excerpt, session.sample_rate)
                         if session.last_emitted_assignment.get(rid) != voice:

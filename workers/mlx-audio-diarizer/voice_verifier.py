@@ -187,21 +187,27 @@ class VoiceVerifier:
         distinct = sorted({r for r in runs if r})
         if len(distinct) < 2:
             return []
-        revoked: set[str] = set()
+        # Snapshot non-null voice groups BEFORE mutating so 3+ way conflicts revoke every member deterministically
+        by_voice: dict[str, list[str]] = {}
+        for r in distinct:
+            v = self._run_to_voice.get(r)
+            if v is not None:
+                by_voice.setdefault(v, []).append(r)
+
         for i, r1 in enumerate(distinct):
             s1 = self._cannot_link.setdefault(r1, set())
             for r2 in distinct[i + 1 :]:
                 s1.add(r2)
                 self._cannot_link.setdefault(r2, set()).add(r1)
-                v1 = self._run_to_voice.get(r1)
-                v2 = self._run_to_voice.get(r2)
-                if v1 is not None and v1 == v2:
-                    self._run_to_voice[r1] = None
-                    self._run_to_voice[r2] = None
-                    self._quarantine_run_from_voice(r1, v1)
-                    self._quarantine_run_from_voice(r2, v1)
-                    revoked.add(r1)
-                    revoked.add(r2)
+
+        revoked: set[str] = set()
+        for voice_id, members in by_voice.items():
+            if len(members) < 2:
+                continue
+            for r in members:
+                self._run_to_voice[r] = None
+                self._quarantine_run_from_voice(r, voice_id)
+                revoked.add(r)
         return sorted(revoked)
 
     def assignment_for(self, run: str) -> str | None:
@@ -317,8 +323,12 @@ class VoiceVerifier:
             self._run_to_voice[run] = None
             return None
 
-        # Novelty check also respects blocked competitors so gray-zone voices never mint duplicates
-        if active_voice_count == 0 or overall_max_sim < self.new_voice_max_sim:
+        # Novelty check respects both blocked competitors and quarantine policy:
+        # quarantined runs may never seed a new shared centroid prototype.
+        if (
+            run not in self._quarantined_runs
+            and (active_voice_count == 0 or overall_max_sim < self.new_voice_max_sim)
+        ):
             voice_id = f"{self.prefix}-{self._next_seq}"
             order = self._next_seq
             self._next_seq += 1
