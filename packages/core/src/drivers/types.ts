@@ -7,7 +7,6 @@ import type {
 	ChatCompletionResponse,
 	DiarizationActivityTuple,
 	DiarizationAssignmentTuple,
-	DiarizationSegmentEntry,
 	DriverKind,
 	OpenAiWordTiming,
 	SttCapabilities,
@@ -127,12 +126,11 @@ export interface NormalizedDiarizationRequest {
 export interface NormalizedDiarizationResult {
 	model: string
 	durationSec: number
-	sampleRate?: number
-	samples?: number
+	sampleRate: number
+	samples: number
 	speakers: string[]
-	activity?: DiarizationActivityTuple[]
-	assignments?: DiarizationAssignmentTuple[]
-	segments: DiarizationSegmentEntry[]
+	activity: DiarizationActivityTuple[]
+	assignments: DiarizationAssignmentTuple[]
 	decodeMs: number
 	warnings: string[]
 }

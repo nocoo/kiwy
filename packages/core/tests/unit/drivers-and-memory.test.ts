@@ -706,10 +706,11 @@ describe('Drivers, capability helpers, and host memory parsers', () => {
 					task: 'diarization',
 					model: 'nemotron-3-diarization-8bit',
 					duration: 1.5,
+					sampleRate: 16000,
+					samples: 24000,
 					speakers: ['speaker-1'],
-					segments: [
-						{ startMs: 0, endMs: 1500, localSpeaker: 0, speaker: 'speaker-1', overlap: false },
-					],
+					activity: [[0, 24000, 'e0:s0']],
+					assignments: [['e0:s0', 'speaker-1']],
 				}),
 				{ status: 200, headers: { 'X-Decode-Ms': '15.0' } },
 			)

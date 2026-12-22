@@ -380,18 +380,6 @@ export interface AudioDecisionResponse {
 	results: AudioDecisionAnswer[]
 }
 
-export interface DiarizationSegmentEntry {
-	startMs: number
-	endMs: number
-	loSample?: number
-	hiSample?: number
-	run?: string
-	localSpeaker: number
-	speaker: string
-	voice?: string | null
-	overlap: boolean
-}
-
 export type DiarizationActivityTuple = [lo: number, hi: number, run: string]
 export type DiarizationAssignmentTuple = [run: string, voice: string | null]
 
@@ -408,12 +396,11 @@ export interface DiarizationResponse {
 	task: 'diarization'
 	model: string
 	duration: number
-	sampleRate?: number
-	samples?: number
+	sampleRate: number
+	samples: number
 	speakers: string[]
-	activity?: DiarizationActivityTuple[]
-	assignments?: DiarizationAssignmentTuple[]
-	segments: DiarizationSegmentEntry[]
+	activity: DiarizationActivityTuple[]
+	assignments: DiarizationAssignmentTuple[]
 }
 
 export interface ChatCompletionAudioPart {

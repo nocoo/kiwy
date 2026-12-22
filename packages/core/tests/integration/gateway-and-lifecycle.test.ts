@@ -412,22 +412,34 @@ describe('L3 Integration: live Bun loopback server, OpenAI /v1/*, and zero path 
 		expect(diarRes.headers.get('X-Kiwy-Model')).toBe('nemotron-3-diarization-8bit')
 		const diarJson = (await diarRes.json()) as {
 			task: string
+			sampleRate: number
+			samples: number
 			speakers: string[]
-			segments: Array<{ speaker: string; startMs: number; endMs: number }>
+			activity: Array<[number, number, string]>
+			assignments: Array<[string, string | null]>
 		}
 		expect(diarJson.task).toBe('diarization')
+		expect(diarJson.sampleRate).toBe(16000)
 		expect(diarJson.speakers).toEqual(['speaker-1', 'speaker-2'])
+		expect(diarJson.activity.length).toBe(2)
+		expect(diarJson.assignments.length).toBe(2)
 		expect(containsHostPathLeak(diarJson, forbidden)).toBe(false)
 
-		// Realtime WebSocket Diarization (mock in-process streaming)
+		// Realtime WebSocket Diarization (mock in-process streaming + duplicate PCM trimming)
 		const wsUrl = `${running.baseUrl.replace('http://', 'ws://')}/v1/audio/diarization/realtime?session_id=mtg-1&sampleRate=16000&prefix=speaker`
 		const received: Array<Record<string, unknown>> = []
 		await new Promise<void>((resolve, reject) => {
 			const ws = new WebSocket(wsUrl)
-			const chunk = new Uint8Array(8 + 16000) // 500ms PCM16 at 16kHz
+			const chunk = new Uint8Array(8 + 16000) // 500ms PCM16 at 16kHz (8000 samples)
 			new DataView(chunk.buffer).setBigUint64(0, 1000n, true)
+			const dupChunk = new Uint8Array(8 + 16000)
+			new DataView(dupChunk.buffer).setBigUint64(0, 1000n, true)
+			const partialOverlapChunk = new Uint8Array(8 + 16000) // 5000..13000 -> trims to 9000..13000
+			new DataView(partialOverlapChunk.buffer).setBigUint64(0, 5000n, true)
 			ws.onopen = () => {
 				ws.send(chunk)
+				ws.send(dupChunk)
+				ws.send(partialOverlapChunk)
 				ws.send(JSON.stringify({ type: 'reset' }))
 				ws.send(JSON.stringify({ type: 'flush' }))
 			}
@@ -442,22 +454,24 @@ describe('L3 Integration: live Bun loopback server, OpenAI /v1/*, and zero path 
 			ws.onerror = () => reject(new Error('realtime diarization ws failed'))
 		})
 
-		const batchEv = received.find((e) => e.type === 'batch') as
-			| {
-					type: string
-					seq: number
-					lo: number
-					hi: number
-					activity: Array<[number, number, string]>
-					assignments: Array<[string, string | null]>
-			  }
-			| undefined
-		expect(batchEv).toBeDefined()
-		expect(batchEv?.seq).toBe(1)
-		expect(batchEv?.lo).toBe(1000)
-		expect(batchEv?.hi).toBe(9000)
-		expect(batchEv?.activity).toEqual([[1000, 9000, 'e0:s0']])
-		expect(batchEv?.assignments).toEqual([['e0:s0', 'speaker-1']])
+		const batches = received.filter((e) => e.type === 'batch') as Array<{
+			type: string
+			seq: number
+			lo: number
+			hi: number
+			activity: Array<[number, number, string]>
+			assignments: Array<[string, string | null]>
+		}>
+		expect(batches.length).toBe(2)
+		expect(batches[0]?.seq).toBe(1)
+		expect(batches[0]?.lo).toBe(1000)
+		expect(batches[0]?.hi).toBe(9000)
+		expect(batches[0]?.activity).toEqual([[1000, 9000, 'e0:s0']])
+		expect(batches[0]?.assignments).toEqual([['e0:s0', 'speaker-1']])
+		// Duplicate chunk dropped; partial overlap 5000..13000 trimmed cleanly to 9000..13000
+		expect(batches[1]?.seq).toBe(2)
+		expect(batches[1]?.lo).toBe(9000)
+		expect(batches[1]?.hi).toBe(13000)
 		expect(received.some((e) => e.type === 'reset_ok')).toBe(true)
 		expect(received.some((e) => e.type === 'flushed')).toBe(true)
 		expect(containsHostPathLeak(received, forbidden)).toBe(false)

@@ -610,9 +610,14 @@ describe('CLI runner and KiwyApp HTTP handlers (unit)', () => {
 				}),
 			)
 			expect(diarRes.status).toBe(200)
-			const diarBody = (await diarRes.json()) as { speakers: string[]; segments: unknown[] }
+			const diarBody = (await diarRes.json()) as {
+				speakers: string[]
+				activity: unknown[]
+				assignments: unknown[]
+			}
 			expect(diarBody.speakers).toEqual(['spk-1', 'spk-2'])
-			expect(diarBody.segments.length).toBe(2)
+			expect(diarBody.activity.length).toBe(2)
+			expect(diarBody.assignments.length).toBe(2)
 
 			expect(
 				(

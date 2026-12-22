@@ -701,6 +701,24 @@ class StandardizedWorkersTest(unittest.TestCase):
         self.assertFalse(any(b.lo < 160_000 and b.hi > 16_000 for b in all_gap))
 
         # 4. Batch diarize_audio_file shares exact same backend & VoiceVerifier
+        # Also verify NumPy-like float32 array inputs whose __bool__ raises ValueError (Finding 1)
+        class NumpyLikeFloatArray:
+            def __init__(self, data: list[float]):
+                self._data = data
+
+            def __len__(self) -> int:
+                return len(self._data)
+
+            def __bool__(self) -> bool:
+                raise ValueError("The truth value of an array with more than one element is ambiguous")
+
+            def __getitem__(self, item):
+                sliced = self._data[item]
+                return NumpyLikeFloatArray(sliced) if isinstance(item, slice) else sliced
+
+            def tolist(self) -> list[float]:
+                return list(self._data)
+
         batch_state = mod.MlxAudioDiarizerState(
             weight_dir="/tmp/nemotron",
             model_id="nemotron-3-diarization-8bit",
@@ -715,7 +733,7 @@ class StandardizedWorkersTest(unittest.TestCase):
             batch_state,
             "/tmp/meeting.wav",
             prefix="speaker",
-            audio_loader_fn=lambda _p: (full_pcm, 16000),
+            audio_loader_fn=lambda _p: (NumpyLikeFloatArray(full_pcm), 16000),
         )
         self.assertGreaterEqual(decode_ms, 0.0)
         self.assertEqual(payload["task"], "diarization")
@@ -723,9 +741,161 @@ class StandardizedWorkersTest(unittest.TestCase):
         self.assertEqual(payload["samples"], len(full_pcm))
         self.assertEqual(payload["speakers"], ["speaker-1", "speaker-2"])
         self.assertEqual(payload["activity"], [[0, 25_600, "e0:s0"], [25_600, 51_200, "e0:s1"]])
-        self.assertEqual(len(payload["segments"]), 2)
+        self.assertNotIn("segments", payload)
         batch_state.unload()
         self.assertEqual(batch_state.health_payload()["loadedModels"], [])
+
+        # 5. Late overlap revokes conflicting assignments & quarantines polluted prototypes (Finding 5)
+        late_v = mod.VoiceVerifier(prefix="remote", embed_fn=fake_embed, min_excerpt_samples=1600)
+        self.assertEqual(late_v.observe_clean_excerpt("e0:s0", [0.9] * 2400, 16000), "remote-1")
+        # Similar solo B also matches remote-1 before any overlap occurs
+        self.assertEqual(late_v.observe_clean_excerpt("e0:s1", [0.85] * 2400, 16000), "remote-1")
+        revoked = late_v.record_simultaneous(["e0:s0", "e0:s1"])
+        self.assertEqual(revoked, ["e0:s0", "e0:s1"])
+        self.assertIsNone(late_v.assignment_for("e0:s0"))
+        self.assertIsNone(late_v.assignment_for("e0:s1"))
+        # Polluted remote-1 centroid was quarantined/removed so neither run reuses it in conflict
+        self.assertEqual(late_v.voice_ids(), [])
+
+        # Also verify worker emits explicit null corrections in the Batch when late overlap occurs
+        class LateOverlapModel:
+            config = SimpleNamespace(
+                output_subsampling_factor=1,
+                processor_config=SimpleNamespace(hop_length=160),
+            )
+
+            def init_streaming_state(self):
+                return SimpleNamespace(buf=[], frames_processed=0, finished=False)
+
+            def feed(self, audio, state, sample_rate=16000, *, final=False, **_kwargs):
+                state.buf.extend(audio)
+                hop = 160
+                n_frames = len(state.buf) // hop
+                probs = []
+                for _ in range(n_frames):
+                    frame = state.buf[:hop]
+                    del state.buf[:hop]
+                    m = sum(frame) / hop
+                    if m > 0.8:
+                        probs.append([0.95, 0.05])
+                    elif m > 0.5:
+                        probs.append([0.05, 0.95])
+                    else:
+                        probs.append([0.85, 0.85])  # simultaneous overlap!
+                    state.frames_processed += 1
+                state.finished = final
+                return SimpleNamespace(speaker_probs=probs), state
+
+        lo_be = mod.NemotronStreamingBackend(
+            weight_dir="/tmp/nemotron",
+            model_id="nemotron-3-diarization-8bit",
+            loader_fn=lambda _w: LateOverlapModel(),
+            embed_fn=lambda _a, _sr: [1.0, 0.0, 0.0],
+        )
+        lo_sess = lo_be.create_session(16000)
+        lo_v = mod.VoiceVerifier(
+            prefix="remote", embed_fn=lambda _a, _sr: [1.0, 0.0, 0.0], min_excerpt_samples=3200
+        )
+        lo_be.feed_pcm(lo_sess, [0.9] * 4800, 0, lo_v)  # s0 -> remote-1
+        lo_be.feed_pcm(lo_sess, [0.6] * 4800, 4800, lo_v)  # s1 -> remote-1
+        self.assertEqual(lo_v.assignment_for("e0:s0"), "remote-1")
+        self.assertEqual(lo_v.assignment_for("e0:s1"), "remote-1")
+        ov_batches = lo_be.feed_pcm(lo_sess, [0.2] * 1600, 9600, lo_v)
+        ov_assigns = dict(ov_batches[-1].assignments)
+        self.assertEqual(ov_assigns.get("e0:s0"), None)
+        self.assertEqual(ov_assigns.get("e0:s1"), None)
+        self.assertIn("e0:s0", ov_assigns)
+        self.assertIn("e0:s1", ov_assigns)
+
+        # 6. Blocked competitors participate in margin & novelty checks (Finding 6)
+        # Setup: allowed voice [1, 0], blocked voice [0, 1]. Query [0.70, 0.69] normalized -> cos ~0.712 vs ~0.702 (margin 0.01 < 0.08)
+        def vec_embed(audio, _sr):
+            tag = round(audio[0], 2)
+            if tag == 0.1:
+                return [1.0, 0.0]
+            if tag == 0.2:
+                return [0.0, 1.0]
+            if tag == 0.3:
+                return [0.70, 0.69]
+            if tag == 0.4:
+                return [0.0, 0.60, 0.80]  # cos with blocked [0, 1, 0] is 0.60 (gray-zone >= 0.56)
+            return [0.0, 1.0, 0.0]
+
+        blk_v = mod.VoiceVerifier(prefix="remote", embed_fn=vec_embed, min_excerpt_samples=1600)
+        self.assertEqual(blk_v.observe_clean_excerpt("e0:s0", [0.1] * 2400, 16000), "remote-1")
+        self.assertEqual(blk_v.observe_clean_excerpt("e0:s1", [0.2] * 2400, 16000), "remote-2")
+        blk_v.record_simultaneous(["e0:s1", "e0:s2"])
+        # e0:s2 cannot link to remote-2 (blocked), scores ~0.712 against remote-1 vs ~0.702 against blocked remote-2 -> margin 0.01 -> MUST abstain!
+        prev_proto = list(blk_v._voices["remote-1"].prototypes[0])
+        self.assertIsNone(blk_v.observe_clean_excerpt("e0:s2", [0.3] * 2400, 16000))
+        self.assertEqual(blk_v._voices["remote-1"].prototypes[0], prev_proto)
+
+        # Novelty check with ONLY a blocked competitor scoring 0.60 (in [0.56, 0.62)): must NOT mint duplicate
+        nov_v = mod.VoiceVerifier(
+            prefix="remote",
+            embed_fn=lambda a, _sr: [0.0, 1.0, 0.0] if a[0] < 0.3 else [0.0, 0.60, 0.80],
+            min_excerpt_samples=1600,
+        )
+        self.assertEqual(nov_v.observe_clean_excerpt("e0:s0", [0.1] * 2400, 16000), "remote-1")
+        nov_v.record_simultaneous(["e0:s0", "e0:s1"])
+        self.assertIsNone(nov_v.observe_clean_excerpt("e0:s1", [0.5] * 2400, 16000))
+        self.assertEqual(nov_v.voice_ids(), ["remote-1"])
+
+        # 7. Packet-size invariance across 63s ring eviction AND rotation boundary crossing (Finding 7)
+        long_63s = [0.9] * 48_000 + [0.0] * (60 * 16_000)  # 3s solo speech + 60s silence = 63s
+        be_big = mod.NemotronStreamingBackend(
+            weight_dir="/tmp/nemotron",
+            model_id="nemotron-3-diarization-8bit",
+            recycle_frames=200,
+            loader_fn=lambda _w: FakeNemotronModel(),
+            embed_fn=fake_embed,
+        )
+        be_small = mod.NemotronStreamingBackend(
+            weight_dir="/tmp/nemotron",
+            model_id="nemotron-3-diarization-8bit",
+            recycle_frames=200,
+            loader_fn=lambda _w: FakeNemotronModel(),
+            embed_fn=fake_embed,
+        )
+        s_big, v_big = (
+            be_big.create_session(16000),
+            mod.VoiceVerifier(prefix="remote", embed_fn=fake_embed, min_excerpt_samples=24_000),
+        )
+        s_small, v_small = (
+            be_small.create_session(16000),
+            mod.VoiceVerifier(prefix="remote", embed_fn=fake_embed, min_excerpt_samples=24_000),
+        )
+        batches_big = be_big.feed_pcm(s_big, long_63s, 0, v_big) + be_big.flush(s_big, v_big)
+        batches_small = []
+        for off in range(0, len(long_63s), 1600):
+            batches_small.extend(be_small.feed_pcm(s_small, long_63s[off : off + 1600], off, v_small))
+        batches_small.extend(be_small.flush(s_small, v_small))
+        act_big = mod._merge_activity_intervals([a for b in batches_big for a in b.activity])
+        act_small = mod._merge_activity_intervals([a for b in batches_small for a in b.activity])
+        res_big = [(lo, hi, run, v_big.assignment_for(run)) for lo, hi, run in act_big]
+        res_small = [(lo, hi, run, v_small.assignment_for(run)) for lo, hi, run in act_small]
+        self.assertEqual(res_big, res_small)
+        self.assertTrue(any(run.startswith("e0:") and v == "remote-1" for _, _, run, v in res_big))
+        self.assertTrue(any(run.startswith("e1:") for _, _, run, _ in res_big))
+
+        # 8. Flush followed by contiguous PCM never backdates subsequent samples (Finding 8)
+        fl_be = mod.NemotronStreamingBackend(
+            weight_dir="/tmp/nemotron",
+            model_id="nemotron-3-diarization-8bit",
+            loader_fn=lambda _w: FakeNemotronModel(),
+            embed_fn=fake_embed,
+        )
+        fl_sess = fl_be.create_session(16000)
+        fl_v = mod.VoiceVerifier(prefix="remote", embed_fn=fake_embed, min_excerpt_samples=8000)
+        fl_b1 = fl_be.feed_pcm(fl_sess, [0.9] * 1601, 0, fl_v)
+        fl_b2 = fl_be.flush(fl_sess, fl_v)
+        drained_hi = (fl_b1 + fl_b2)[-1].hi
+        self.assertEqual(drained_hi, 1600)
+        # Continue contiguously at exact sample 1601 -> must start at 1601, NEVER backdated to 1600!
+        fl_b3 = fl_be.feed_pcm(fl_sess, [0.1] * 1600, 1601, fl_v) + fl_be.flush(fl_sess, fl_v)
+        self.assertTrue(len(fl_b3) >= 1)
+        self.assertEqual(fl_b3[0].lo, 1601)
+        self.assertEqual(fl_b3[-1].hi, 3201)
 
     def test_mlx_fish_thinker_worker_contract(self) -> None:
         import base64

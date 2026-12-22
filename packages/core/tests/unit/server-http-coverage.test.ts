@@ -533,8 +533,11 @@ describe('KiwyApp HTTP validation and error branches (unit)', () => {
 			result: {
 				model: 'nemotron-3-diarization-8bit',
 				durationSec: 0.5,
+				sampleRate: 16000,
+				samples: 8000,
 				speakers: ['speaker-1'],
-				segments: [],
+				activity: [],
+				assignments: [],
 				decodeMs: 0,
 				warnings: ['diar_warn'],
 			} satisfies NormalizedDiarizationResult,

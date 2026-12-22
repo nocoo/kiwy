@@ -5,7 +5,6 @@ import type {
 	AudioDecisionAnswer,
 	AudioDecisionCapabilities,
 	ChatCompletionResponse,
-	DiarizationSegmentEntry,
 	OpenAiWordTiming,
 	SttCapabilities,
 	TtsCapabilities,
@@ -273,33 +272,8 @@ export class MockRuntimeDriver implements RuntimeDriver {
 			durationMs = Math.max(200, Math.round((req.audioBytes.byteLength / 32000) * 1000))
 		}
 		const prefix = req.prefix?.trim() || 'speaker'
-		const half = Math.max(100, Math.floor(durationMs / 2))
 		const totalSamples = Math.max(3200, Math.round((durationMs / 1000) * 16000))
 		const halfSamples = Math.max(1600, Math.floor(totalSamples / 2))
-		const segments: DiarizationSegmentEntry[] = [
-			{
-				startMs: 0,
-				endMs: half,
-				loSample: 0,
-				hiSample: halfSamples,
-				run: 'e0:s0',
-				localSpeaker: 0,
-				speaker: `${prefix}-1`,
-				voice: `${prefix}-1`,
-				overlap: false,
-			},
-			{
-				startMs: half,
-				endMs: durationMs,
-				loSample: halfSamples,
-				hiSample: totalSamples,
-				run: 'e0:s1',
-				localSpeaker: 1,
-				speaker: `${prefix}-2`,
-				voice: `${prefix}-2`,
-				overlap: false,
-			},
-		]
 		return {
 			model: ctx.model.id,
 			durationSec: Number((durationMs / 1000).toFixed(3)),
@@ -314,7 +288,6 @@ export class MockRuntimeDriver implements RuntimeDriver {
 				['e0:s0', `${prefix}-1`],
 				['e0:s1', `${prefix}-2`],
 			],
-			segments,
 			decodeMs: 16.5,
 			warnings: [],
 		}

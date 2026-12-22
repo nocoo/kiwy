@@ -371,9 +371,9 @@ export class KiwyApp {
 			return {
 				modelId: model.id,
 				task: model.task,
-				ok: Array.isArray(result.segments),
+				ok: Array.isArray(result.activity),
 				decodeMs: result.decodeMs,
-				detail: `${result.speakers.length} speakers, ${result.segments.length} segments`,
+				detail: `${result.speakers.length} speakers, ${result.activity.length} activity intervals`,
 			}
 		}
 
@@ -1943,12 +1943,11 @@ export class KiwyApp {
 			task: 'diarization',
 			model: model.id,
 			duration: diarResult.durationSec,
-			...(typeof diarResult.sampleRate === 'number' ? { sampleRate: diarResult.sampleRate } : {}),
-			...(typeof diarResult.samples === 'number' ? { samples: diarResult.samples } : {}),
+			sampleRate: diarResult.sampleRate,
+			samples: diarResult.samples,
 			speakers: diarResult.speakers,
-			...(diarResult.activity ? { activity: diarResult.activity } : {}),
-			...(diarResult.assignments ? { assignments: diarResult.assignments } : {}),
-			segments: diarResult.segments,
+			activity: diarResult.activity,
+			assignments: diarResult.assignments,
 		}
 		return this.jsonResponse(payload, 200, headers)
 	}
@@ -2411,6 +2410,7 @@ export class KiwyApp {
 					upstream: null,
 					pendingFrames: [],
 					mockChunkIndex: 0,
+					mockExpectedNextSample: null,
 					closed: false,
 				},
 			}
@@ -2503,6 +2503,7 @@ export class KiwyApp {
 					upstream: null,
 					pendingFrames: [],
 					mockChunkIndex: 0,
+					mockExpectedNextSample: null,
 					closed: false,
 				},
 			}
@@ -2664,6 +2665,7 @@ export interface DiarizationStreamContext {
 	upstream: WebSocket | null
 	pendingFrames: Array<string | Uint8Array<ArrayBuffer>>
 	mockChunkIndex: number
+	mockExpectedNextSample: number | null
 	closed: boolean
 }
 
@@ -2860,9 +2862,17 @@ function handleMockDiarizationBinaryFrame(
 ): void {
 	if (bytes.byteLength < 10) return
 	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-	const startSample = Number(view.getBigUint64(0, true))
-	const sampleCount = Math.floor((bytes.byteLength - 8) / 2)
+	let startSample = Number(view.getBigUint64(0, true))
+	let sampleCount = Math.floor((bytes.byteLength - 8) / 2)
 	if (sampleCount <= 0) return
+	if (ctx.mockExpectedNextSample !== null && startSample < ctx.mockExpectedNextSample) {
+		const overlap = ctx.mockExpectedNextSample - startSample
+		if (overlap >= sampleCount) return
+		startSample = ctx.mockExpectedNextSample
+		sampleCount -= overlap
+	}
+	const endSample = startSample + sampleCount
+	ctx.mockExpectedNextSample = endSample
 	const localSpeaker = ctx.mockChunkIndex % 2
 	const run = `e0:s${localSpeaker}`
 	const voice = `${ctx.prefix}-${localSpeaker + 1}`
@@ -2873,8 +2883,8 @@ function handleMockDiarizationBinaryFrame(
 			type: 'batch',
 			seq: ctx.mockChunkIndex,
 			lo: startSample,
-			hi: startSample + sampleCount,
-			activity: [[startSample, startSample + sampleCount, run]],
+			hi: endSample,
+			activity: [[startSample, endSample, run]],
 			assignments: [[run, voice]],
 		}),
 	)
@@ -2891,6 +2901,7 @@ function handleMockDiarizationControlMessage(
 			ws.send(JSON.stringify({ type: 'flushed' }))
 		} else if (msg.type === 'reset') {
 			ctx.mockChunkIndex = 0
+			ctx.mockExpectedNextSample = null
 			ws.send(JSON.stringify({ type: 'reset_ok' }))
 		}
 	} catch {

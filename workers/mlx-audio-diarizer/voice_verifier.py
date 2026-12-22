@@ -98,6 +98,7 @@ class _VoiceCentroid:
     voice_id: str
     order: int
     prototypes: list[list[float]] = field(default_factory=list)
+    contributions: list[tuple[str, list[float]]] = field(default_factory=list)
     excerpt_count: int = 0
 
 
@@ -107,9 +108,11 @@ class VoiceVerifier:
     Properties:
     - Runs are immutable epoch-scoped Nemotron slot IDs (`e0:s0`, `e1:s2`, ...).
     - Never mints unverified sequential voice IDs when ECAPA weights are missing or ambiguous.
-    - Enforces symmetric cannot-link constraints between runs observed speaking simultaneously.
-    - Requires both similarity >= sim_threshold and runner-up margin >= margin_threshold to match.
-    - Never trains centroids on ambiguous or simultaneous speech.
+    - Enforces symmetric cannot-link constraints between runs observed speaking simultaneously,
+      revoking conflicting assignments and quarantining polluted prototype contributions.
+    - Requires both similarity >= sim_threshold and runner-up margin >= margin_threshold across
+      all voices (including blocked competitors) to match.
+    - Never trains centroids on ambiguous, simultaneous, or quarantined speech.
     """
 
     def __init__(
@@ -137,6 +140,7 @@ class VoiceVerifier:
         self._voices: dict[str, _VoiceCentroid] = {}
         self._run_to_voice: dict[str, str | None] = {}
         self._cannot_link: dict[str, set[str]] = {}
+        self._quarantined_runs: set[str] = set()
 
     @property
     def has_verifier(self) -> bool:
@@ -147,16 +151,58 @@ class VoiceVerifier:
         self._voices.clear()
         self._run_to_voice.clear()
         self._cannot_link.clear()
+        self._quarantined_runs.clear()
 
-    def record_simultaneous(self, runs: Iterable[str]) -> None:
+    def _rebuild_prototypes(self, rec: _VoiceCentroid) -> None:
+        rec.prototypes = []
+        rec.excerpt_count = 0
+        for _, emb in rec.contributions:
+            if not rec.prototypes:
+                rec.prototypes.append(list(emb))
+            else:
+                sims = [_dot(emb, p) for p in rec.prototypes]
+                best_idx = max(range(len(sims)), key=lambda i: sims[i])
+                if sims[best_idx] < 0.92 and len(rec.prototypes) < self.max_prototypes:
+                    rec.prototypes.append(list(emb))
+                else:
+                    blended = [0.85 * p + 0.15 * e for p, e in zip(rec.prototypes[best_idx], emb)]
+                    normed = _l2_normalize(blended)
+                    if normed is not None:
+                        rec.prototypes[best_idx] = normed
+            rec.excerpt_count += 1
+
+    def _quarantine_run_from_voice(self, run: str, voice_id: str) -> None:
+        self._quarantined_runs.add(run)
+        rec = self._voices.get(voice_id)
+        if rec is None:
+            return
+        remaining = [(r, emb) for r, emb in rec.contributions if r != run]
+        if len(remaining) != len(rec.contributions):
+            rec.contributions = remaining
+            self._rebuild_prototypes(rec)
+            if not rec.prototypes:
+                del self._voices[voice_id]
+
+    def record_simultaneous(self, runs: Iterable[str]) -> list[str]:
         distinct = sorted({r for r in runs if r})
         if len(distinct) < 2:
-            return
+            return []
+        revoked: set[str] = set()
         for i, r1 in enumerate(distinct):
             s1 = self._cannot_link.setdefault(r1, set())
             for r2 in distinct[i + 1 :]:
                 s1.add(r2)
                 self._cannot_link.setdefault(r2, set()).add(r1)
+                v1 = self._run_to_voice.get(r1)
+                v2 = self._run_to_voice.get(r2)
+                if v1 is not None and v1 == v2:
+                    self._run_to_voice[r1] = None
+                    self._run_to_voice[r2] = None
+                    self._quarantine_run_from_voice(r1, v1)
+                    self._quarantine_run_from_voice(r2, v1)
+                    revoked.add(r1)
+                    revoked.add(r2)
+        return sorted(revoked)
 
     def assignment_for(self, run: str) -> str | None:
         return self._run_to_voice.get(run)
@@ -175,20 +221,14 @@ class VoiceVerifier:
     def _score_voice(self, emb: list[float], rec: _VoiceCentroid) -> float:
         return max(_dot(emb, proto) for proto in rec.prototypes)
 
-    def _update_centroid(self, rec: _VoiceCentroid, emb: list[float]) -> None:
-        if not rec.prototypes:
-            rec.prototypes.append(list(emb))
-        else:
-            sims = [_dot(emb, p) for p in rec.prototypes]
-            best_idx = max(range(len(sims)), key=lambda i: sims[i])
-            if sims[best_idx] < 0.92 and len(rec.prototypes) < self.max_prototypes:
-                rec.prototypes.append(list(emb))
-            else:
-                blended = [0.85 * p + 0.15 * e for p, e in zip(rec.prototypes[best_idx], emb)]
-                normed = _l2_normalize(blended)
-                if normed is not None:
-                    rec.prototypes[best_idx] = normed
-        rec.excerpt_count += 1
+    def _record_contribution(self, rec: _VoiceCentroid, run: str, emb: list[float]) -> None:
+        if run in self._quarantined_runs:
+            return
+        rec.contributions.append((run, list(emb)))
+        # Cap total stored contributions per voice while keeping deterministic replay
+        if len(rec.contributions) > 32:
+            rec.contributions = rec.contributions[-32:]
+        self._rebuild_prototypes(rec)
 
     def observe_clean_excerpt(
         self,
@@ -221,27 +261,35 @@ class VoiceVerifier:
 
         disallowed = self._disallowed_voices(run)
         existing_voice = self._run_to_voice.get(run)
-        if existing_voice is not None and existing_voice in self._voices:
-            # Refine existing centroid ONLY when clearly unambiguous and conflict-free
-            if existing_voice not in disallowed:
+        if existing_voice is not None:
+            if existing_voice in disallowed or existing_voice not in self._voices:
+                self._run_to_voice[run] = None
+            else:
                 own_rec = self._voices[existing_voice]
                 own_sim = self._score_voice(emb, own_rec)
                 other_max = max(
                     (
                         self._score_voice(emb, rec)
                         for vid, rec in self._voices.items()
-                        if vid != existing_voice
+                        if vid != existing_voice and rec.prototypes
                     ),
                     default=-1.0,
                 )
                 if own_sim >= self.sim_threshold and own_sim - other_max >= self.margin_threshold:
-                    self._update_centroid(own_rec, emb)
-            return existing_voice
+                    self._record_contribution(own_rec, run, emb)
+                return existing_voice
 
         allowed_scores: list[tuple[float, _VoiceCentroid]] = []
         blocked_max_sim = -1.0
+        overall_max_sim = -1.0
+        active_voice_count = 0
         for vid, rec in self._voices.items():
+            if not rec.prototypes:
+                continue
+            active_voice_count += 1
             sim = self._score_voice(emb, rec)
+            if sim > overall_max_sim:
+                overall_max_sim = sim
             if vid in disallowed:
                 if sim > blocked_max_sim:
                     blocked_max_sim = sim
@@ -250,29 +298,37 @@ class VoiceVerifier:
 
         allowed_scores.sort(key=lambda pair: pair[0], reverse=True)
         best_sim, best_rec = allowed_scores[0] if allowed_scores else (-1.0, None)
-        second_sim = allowed_scores[1][0] if len(allowed_scores) >= 2 else -1.0
+        second_allowed_sim = allowed_scores[1][0] if len(allowed_scores) >= 2 else -1.0
+        # Include BOTH other allowed voices and ALL blocked competitors in margin check
+        best_competitor_sim = max(second_allowed_sim, blocked_max_sim)
 
-        # If this excerpt sounds more like a cannot-link simultaneous speaker than any allowed candidate,
-        # abstain so cross-talk bleed never corrupts assignments or centroids.
-        if blocked_max_sim >= self.sim_threshold and blocked_max_sim > best_sim:
+        if blocked_max_sim >= self.sim_threshold and blocked_max_sim >= best_sim:
             self._run_to_voice[run] = None
             return None
 
         if best_rec is not None and best_sim >= self.sim_threshold:
-            margin_ok = len(allowed_scores) < 2 or (best_sim - second_sim) >= self.margin_threshold
+            has_competitor = active_voice_count >= 2
+            margin_ok = not has_competitor or (best_sim - best_competitor_sim) >= self.margin_threshold
             if margin_ok:
                 self._run_to_voice[run] = best_rec.voice_id
-                self._update_centroid(best_rec, emb)
+                self._record_contribution(best_rec, run, emb)
                 return best_rec.voice_id
-            # Ambiguous match between close centroids -> stay unknown, do not pollute
+            # Ambiguous match against a close allowed or blocked competitor -> abstain cleanly
             self._run_to_voice[run] = None
             return None
 
-        if best_rec is None or best_sim < self.new_voice_max_sim:
+        # Novelty check also respects blocked competitors so gray-zone voices never mint duplicates
+        if active_voice_count == 0 or overall_max_sim < self.new_voice_max_sim:
             voice_id = f"{self.prefix}-{self._next_seq}"
             order = self._next_seq
             self._next_seq += 1
-            rec = _VoiceCentroid(voice_id=voice_id, order=order, prototypes=[list(emb)], excerpt_count=1)
+            rec = _VoiceCentroid(
+                voice_id=voice_id,
+                order=order,
+                prototypes=[list(emb)],
+                contributions=[(run, list(emb))],
+                excerpt_count=1,
+            )
             self._voices[voice_id] = rec
             self._run_to_voice[run] = voice_id
             return voice_id

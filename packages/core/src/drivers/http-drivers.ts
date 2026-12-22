@@ -368,12 +368,11 @@ async function callWorkerDiarization(
 	return {
 		model: ctx.model.id,
 		durationSec: Number(payload.duration ?? 0),
-		...(typeof payload.sampleRate === 'number' ? { sampleRate: payload.sampleRate } : {}),
-		...(typeof payload.samples === 'number' ? { samples: payload.samples } : {}),
+		sampleRate: typeof payload.sampleRate === 'number' ? payload.sampleRate : 16000,
+		samples: typeof payload.samples === 'number' ? payload.samples : 0,
 		speakers: Array.isArray(payload.speakers) ? payload.speakers : [],
-		...(Array.isArray(payload.activity) ? { activity: payload.activity } : {}),
-		...(Array.isArray(payload.assignments) ? { assignments: payload.assignments } : {}),
-		segments: Array.isArray(payload.segments) ? payload.segments : [],
+		activity: Array.isArray(payload.activity) ? payload.activity : [],
+		assignments: Array.isArray(payload.assignments) ? payload.assignments : [],
 		decodeMs,
 		warnings: [],
 	}
