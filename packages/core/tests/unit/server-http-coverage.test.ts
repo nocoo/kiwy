@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+
 import { createSyntheticWav } from '../../src/audio/wav.ts'
 import type { ModelRow } from '../../src/db/database.ts'
 import {

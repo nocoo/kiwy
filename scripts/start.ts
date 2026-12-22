@@ -1,4 +1,5 @@
 import { resolve } from 'node:path'
+
 import { startKiwyServer } from '../packages/core/src/server/server.ts'
 
 const daemonPort = Number(process.env.KIWY_DAEMON_PORT ?? 37070)
