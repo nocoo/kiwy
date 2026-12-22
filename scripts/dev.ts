@@ -2,7 +2,7 @@ const daemonPort = process.env.KIWY_DAEMON_PORT ?? '37070'
 const webPort = process.env.KIWY_WEB_PORT ?? '7070'
 
 const daemon = Bun.spawn(
-	['bun', '--watch', 'packages/core/src/cli/index.ts', 'serve', '--port', daemonPort],
+	['bun', '--smol', '--watch', 'packages/core/src/cli/index.ts', 'serve', '--port', daemonPort],
 	{
 		stdout: 'inherit',
 		stderr: 'inherit',

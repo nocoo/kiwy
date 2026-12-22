@@ -354,4 +354,27 @@ describe('WeightManager lifecycle, deduplicated disk accounting, and GC', () => 
 		expect(missingSnapVerify.ok).toBe(false)
 		expect(missingSnapVerify.reason).toContain('missing on disk')
 	})
+
+	test('caches runtimes directory size within TTL and refreshes on expiry or bypass', () => {
+		const rtFile = join(paths.runtimesDir, 'venv-marker.bin')
+		writeFileSync(rtFile, 'a'.repeat(1024))
+		const baseMs = 1_000_000
+
+		const first = computeDiskBreakdown(paths, { nowMs: baseMs })
+		expect(first.runtimesBytes).toBe(1024)
+
+		writeFileSync(join(paths.runtimesDir, 'extra.bin'), 'b'.repeat(512))
+		const cached = computeDiskBreakdown(paths, { nowMs: baseMs + 30_000 })
+		expect(cached.runtimesBytes).toBe(1024)
+
+		const bypassed = computeDiskBreakdown(paths, {
+			nowMs: baseMs + 30_000,
+			bypassRuntimesCache: true,
+		})
+		expect(bypassed.runtimesBytes).toBe(1536)
+
+		writeFileSync(join(paths.runtimesDir, 'later.bin'), 'c'.repeat(256))
+		const expired = computeDiskBreakdown(paths, { nowMs: baseMs + 95_000 })
+		expect(expired.runtimesBytes).toBe(1792)
+	})
 })

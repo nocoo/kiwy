@@ -309,9 +309,32 @@ function findOrphanBlobs(paths: KiwyHomePaths): Array<{ path: string; sizeBytes:
 	return orphans
 }
 
-export function computeDiskBreakdown(paths: KiwyHomePaths): DiskBreakdown {
+const RUNTIMES_SIZE_CACHE_TTL_MS = 60_000
+const runtimesSizeCache = new Map<string, { bytes: number; expiresAtMs: number }>()
+
+function getCachedRuntimesSizeBytes(
+	runtimesDir: string,
+	options: { nowMs?: number; bypassRuntimesCache?: boolean } = {},
+): number {
+	const nowMs = options.nowMs ?? Date.now()
+	if (!options.bypassRuntimesCache) {
+		const cached = runtimesSizeCache.get(runtimesDir)
+		if (cached && nowMs < cached.expiresAtMs) {
+			return cached.bytes
+		}
+	}
+	const bytes = computeDeduplicatedSizeBytes(runtimesDir)
+	runtimesSizeCache.set(runtimesDir, { bytes, expiresAtMs: nowMs + RUNTIMES_SIZE_CACHE_TTL_MS })
+	return bytes
+}
+
+export function computeDiskBreakdown(
+	paths: KiwyHomePaths,
+	options: { nowMs?: number; bypassRuntimesCache?: boolean } = {},
+): DiskBreakdown {
 	const weightsBytes = computeDeduplicatedSizeBytes(paths.weightsSnapshotsDir)
-	const runtimesBytes = computeDeduplicatedSizeBytes(paths.runtimesDir)
+	// Python .venv trees hold ~100k files; cache to avoid 1s+ APFS lstat stalls per poll.
+	const runtimesBytes = getCachedRuntimesSizeBytes(paths.runtimesDir, options)
 	const voicesBytes = computeDeduplicatedSizeBytes(paths.voicesDir)
 	const jobsBytes = computeDeduplicatedSizeBytes(paths.jobsDir)
 

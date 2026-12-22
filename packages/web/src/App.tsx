@@ -74,16 +74,20 @@ export function App() {
 		if (runtimeRefreshInFlightRef.current) return
 		runtimeRefreshInFlightRef.current = true
 		try {
-			const [sysRes, modRes, rtRes] = await Promise.all([
-				kiwyApi.fetchSystemResources(),
+			const [modRes, rtRes] = await Promise.all([
 				kiwyApi.fetchModelsAndAliases(),
 				kiwyApi.fetchRuntimes(),
 			])
-			setResources(sysRes)
+			const prevSig = lastRuntimeSigRef.current
+			const nextSig = buildRuntimeStatusSignature(rtRes.runtimes)
 			setModels(modRes.models)
 			setAliases(modRes.aliases)
 			setRuntimes(rtRes.runtimes)
-			lastRuntimeSigRef.current = buildRuntimeStatusSignature(rtRes.runtimes)
+			lastRuntimeSigRef.current = nextSig
+			if (prevSig && nextSig !== prevSig) {
+				const sysRes = await kiwyApi.fetchSystemResources()
+				setResources(sysRes)
+			}
 		} catch {
 			// Keep last runtime snapshot during transient poll errors
 		} finally {
