@@ -19,6 +19,7 @@
 		"format:write": "bun fmt --no-script",
 		"check": "bun fmt --check --no-script && bun lint --no-script --max-warnings=0 && bun check --no-script",
 		"dev": "bun run scripts/dev.ts",
+		"start": "bun run build && bun --smol scripts/start.ts",
 		"dev:daemon": "bun --watch packages/core/src/cli/index.ts serve --port 37070",
 		"dev:web": "bun run --cwd packages/web dev",
 		"build": "bun run --cwd packages/web build",
