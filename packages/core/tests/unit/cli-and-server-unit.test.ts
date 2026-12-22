@@ -5,7 +5,12 @@ import { join } from 'node:path'
 
 import { createSyntheticWav } from '../../src/audio/wav.ts'
 import { runCli } from '../../src/cli/runner.ts'
-import { defaultTranscodeAudio, KiwyApp, startKiwyServer } from '../../src/server/server.ts'
+import {
+	DEFAULT_IDLE_CHECK_INTERVAL_MS,
+	defaultTranscodeAudio,
+	KiwyApp,
+	startKiwyServer,
+} from '../../src/server/server.ts'
 import { getKiwyVersion } from '../../src/version.ts'
 
 describe('CLI runner and KiwyApp HTTP handlers (unit)', () => {
@@ -1515,6 +1520,48 @@ describe('CLI runner and KiwyApp HTTP handlers (unit)', () => {
 			}
 		} finally {
 			await app.close()
+		}
+	})
+
+	test('schedules periodic idle runtime sweep every 5 minutes by default and clears timer on stop', async () => {
+		expect(DEFAULT_IDLE_CHECK_INTERVAL_MS).toBe(5 * 60 * 1000)
+
+		const srv = startKiwyServer({
+			homeDir: join(tempDir, 'reaper-home'),
+			port: 0,
+			mockWorkers: true,
+			idleCheckIntervalMs: 30,
+		})
+		try {
+			const diarRt = srv.app.db.getRuntime('mock-diar-rt')
+			if (!diarRt) throw new Error('missing mock-diar-rt')
+			srv.app.db.upsertRuntime({ ...diarRt, idleUnloadSec: 1 })
+			await srv.app.runtimes.startRuntime('mock-diar-rt')
+			expect(srv.app.runtimes.getRuntimeStatus('mock-diar-rt')).toBe('ready')
+
+			const deadline = Date.now() + 2500
+			while (
+				Date.now() < deadline &&
+				srv.app.runtimes.getRuntimeStatus('mock-diar-rt') !== 'stopped'
+			) {
+				await Bun.sleep(25)
+			}
+			expect(srv.app.runtimes.getRuntimeStatus('mock-diar-rt')).toBe('stopped')
+		} finally {
+			await srv.stop()
+		}
+
+		// Disabled interval (<= 0) skips timer setup cleanly
+		const disabledSrv = startKiwyServer({
+			homeDir: join(tempDir, 'reaper-disabled-home'),
+			port: 0,
+			mockWorkers: true,
+			idleCheckIntervalMs: 0,
+		})
+		try {
+			expect((await fetch(`${disabledSrv.baseUrl}/api/live`)).status).toBe(200)
+		} finally {
+			await disabledSrv.stop()
 		}
 	})
 })

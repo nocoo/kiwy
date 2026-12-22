@@ -114,7 +114,7 @@ export function formatIdlePolicyLabel(rt: RuntimeTelemetryEntry, nowMs: number):
 	if (!rt.lastUsedAt || rt.idleUnloadSec <= 0) return `TTL ${rt.idleUnloadSec}s`
 	const elapsedSec = Math.max(0, Math.floor((nowMs - Date.parse(rt.lastUsedAt)) / 1000))
 	const remainingSec = Math.max(0, rt.idleUnloadSec - elapsedSec)
-	return `${formatUptimeSec(remainingSec)} left`
+	return remainingSec === 0 ? 'Due' : `${formatUptimeSec(remainingSec)} left`
 }
 
 export function buildResourcesViewModel(

@@ -228,6 +228,17 @@ describe('resources.state ViewModel', () => {
 					nowMs,
 				),
 			).toBe('5m 0s left')
+			expect(
+				formatIdlePolicyLabel(
+					{
+						...firstRt,
+						status: 'ready',
+						idleUnloadSec: 300,
+						lastUsedAt: '2026-12-15T01:05:00.000Z',
+					},
+					nowMs,
+				),
+			).toBe('Due')
 		}
 	})
 })

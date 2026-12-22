@@ -2677,8 +2677,10 @@ export interface RunningKiwyServer {
 	stop: () => Promise<void>
 }
 
+export const DEFAULT_IDLE_CHECK_INTERVAL_MS = 5 * 60 * 1000
+
 export function startKiwyServer(
-	options: KiwyAppOptions & { host?: string; port?: number } = {},
+	options: KiwyAppOptions & { host?: string; port?: number; idleCheckIntervalMs?: number } = {},
 ): RunningKiwyServer {
 	const host = options.host ?? '127.0.0.1'
 	if (host !== '127.0.0.1' && host !== 'localhost' && host !== '::1') {
@@ -2820,6 +2822,24 @@ export function startKiwyServer(
 	})
 	const actualPort = server.port ?? options.port ?? 37070
 	const baseUrl = `http://${host}:${actualPort}`
+	const idleCheckIntervalMs = options.idleCheckIntervalMs ?? DEFAULT_IDLE_CHECK_INTERVAL_MS
+	let reapingIdle = false
+	const idleTimer =
+		idleCheckIntervalMs > 0
+			? setInterval(() => {
+					if (reapingIdle) return
+					reapingIdle = true
+					void app.runtimes
+						.reapIdleRuntimes()
+						.catch((err) => {
+							console.error('[kiwy] idle runtime sweep failed:', err)
+						})
+						.finally(() => {
+							reapingIdle = false
+						})
+				}, idleCheckIntervalMs)
+			: null
+	idleTimer?.unref()
 
 	return {
 		app,
@@ -2827,6 +2847,9 @@ export function startKiwyServer(
 		baseUrl,
 		port: actualPort,
 		stop: async () => {
+			if (idleTimer) {
+				clearInterval(idleTimer)
+			}
 			server.stop(true)
 			await app.close()
 		},

@@ -126,7 +126,7 @@ CREATE TABLE IF NOT EXISTS runtimes (
   host TEXT NOT NULL DEFAULT '127.0.0.1',
   port INTEGER NOT NULL UNIQUE,
   residency TEXT NOT NULL,
-  idle_unload_sec INTEGER NOT NULL DEFAULT 600,
+  idle_unload_sec INTEGER NOT NULL DEFAULT 300,
   est_resident_mb INTEGER NOT NULL DEFAULT 0,
   est_peak_mb INTEGER NOT NULL DEFAULT 0,
   config_json TEXT NOT NULL DEFAULT '{}',

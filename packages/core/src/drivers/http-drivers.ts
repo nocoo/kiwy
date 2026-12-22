@@ -204,7 +204,7 @@ async function callWorkerTts(
 async function callWorkerUnload(fetchFn: FetchLike, ctx: DriverCallContext): Promise<void> {
 	await fetchFn(`${ctx.baseUrl}/internal/unload`, {
 		method: 'POST',
-		signal: ctx.signal,
+		signal: ctx.signal ?? AbortSignal.timeout(5000),
 	}).catch(() => undefined)
 }
 

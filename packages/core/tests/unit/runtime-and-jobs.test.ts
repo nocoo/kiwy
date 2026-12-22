@@ -145,6 +145,20 @@ describe('RuntimeManager and JobManager', () => {
 		const reapedAfterRelease = await manager.reapIdleRuntimes()
 		expect(reapedAfterRelease).toContain('mock-diar-rt')
 
+		// Loose 5-minute periodic sweep: use right after a tick -> survive +5m -> unload on +10m
+		const diarRtRow = db.getRuntime('mock-diar-rt')
+		expect(diarRtRow?.idleUnloadSec).toBe(300)
+		await manager.executeOnModel(diarModel, async () => 'use-1')
+		nowMs += 299_000
+		expect(await manager.reapIdleRuntimes()).not.toContain('mock-diar-rt')
+		// Using again resets the idle window so the next +5m sweep still keeps it warm
+		await manager.executeOnModel(diarModel, async () => 'use-2')
+		nowMs += 299_000
+		expect(await manager.reapIdleRuntimes()).not.toContain('mock-diar-rt')
+		// Waiting past the threshold lets the following 5m sweep unload it (worst case ~10m)
+		nowMs += 2_000
+		expect(await manager.reapIdleRuntimes()).toContain('mock-diar-rt')
+
 		// Restart & stopAll
 		availMb = 10_000
 		const restarted = await manager.restartRuntime('mock-stt-rt')

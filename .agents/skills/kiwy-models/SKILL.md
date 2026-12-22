@@ -28,7 +28,7 @@ The single source of truth for built-in models, runtimes, ports, capabilities, a
 
 Residency policies:
 - `pinned`: Kept warm (`mlx-whisper`).
-- `ondemand`: Started on first request and reaped after `idleUnloadSec` (600s).
+- `ondemand`: Started on first request and reaped by the server's 5-minute periodic sweep once idle for `idleUnloadSec` (300s; worst-case ~10m).
 - `exclusive`: Heavy runtime (`fish-drama`, ~44 GiB RAM) that evicts idle `ondemand` workers and checks macOS `memory_pressure` before launch.
 
 ## Fresh-Machine Bootstrap SOP
