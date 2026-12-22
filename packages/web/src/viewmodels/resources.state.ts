@@ -117,6 +117,15 @@ export function formatIdlePolicyLabel(rt: RuntimeTelemetryEntry, nowMs: number):
 	return remainingSec === 0 ? 'Due' : `${formatUptimeSec(remainingSec)} left`
 }
 
+export function buildRuntimeStatusSignature(
+	runtimes: ReadonlyArray<{ id: string; status: string }>,
+): string {
+	return runtimes
+		.map((rt) => `${rt.id}:${rt.status}`)
+		.sort()
+		.join('|')
+}
+
 export function buildResourcesViewModel(
 	telemetry: SystemTelemetryResponse | null,
 	nowMs = Date.now(),

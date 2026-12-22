@@ -67,6 +67,14 @@ test.describe('Kiwy Overview & Models Dashboard', () => {
 		await expect(page.getByText(/Delete weight asset mock-cohere-transcribe/)).toBeVisible()
 		await page.getByRole('button', { name: 'Cancel' }).click()
 
+		// Out-of-band runtime start & unload must reflect automatically without manual refresh
+		const diarRow = page.getByText('Mock MLX Diarization Runtime').locator('..')
+		await expect(diarRow.getByText('Stopped')).toBeVisible()
+		expect((await page.request.post('/api/runtimes/mock-diar-rt/start')).ok()).toBe(true)
+		await expect(diarRow.getByText('Ready')).toBeVisible({ timeout: 8000 })
+		expect((await page.request.post('/api/runtimes/mock-diar-rt/unload')).ok()).toBe(true)
+		await expect(diarRow.getByText('Stopped')).toBeVisible({ timeout: 8000 })
+
 		await page.goto('/resources')
 		await expect(page.getByRole('heading', { name: 'Local Resources & Telemetry' })).toBeVisible()
 		await expect(page.getByText('Kiwy Control Plane').first()).toBeVisible()

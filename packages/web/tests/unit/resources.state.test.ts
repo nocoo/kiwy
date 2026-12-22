@@ -12,6 +12,7 @@ import {
 } from '../../src/viewmodels/chart-palette.state.ts'
 import {
 	buildResourcesViewModel,
+	buildRuntimeStatusSignature,
 	formatIdlePolicyLabel,
 	formatTimeHms,
 	formatUptimeSec,
@@ -240,5 +241,24 @@ describe('resources.state ViewModel', () => {
 				),
 			).toBe('Due')
 		}
+
+		expect(
+			buildRuntimeStatusSignature([
+				{ id: 'mlx-audio-jev', status: 'ready' },
+				{ id: 'mlx-fish-atd', status: 'stopped' },
+			]),
+		).toBe('mlx-audio-jev:ready|mlx-fish-atd:stopped')
+		expect(
+			buildRuntimeStatusSignature([
+				{ id: 'mlx-fish-atd', status: 'stopped' },
+				{ id: 'mlx-audio-jev', status: 'ready' },
+			]),
+		).toBe('mlx-audio-jev:ready|mlx-fish-atd:stopped')
+		expect(
+			buildRuntimeStatusSignature([
+				{ id: 'mlx-fish-atd', status: 'stopped' },
+				{ id: 'mlx-audio-jev', status: 'stopped' },
+			]),
+		).toBe('mlx-audio-jev:stopped|mlx-fish-atd:stopped')
 	})
 })

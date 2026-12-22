@@ -32,13 +32,14 @@ import {
 } from '@nocoo/basalt/icons'
 import { AccentProvider } from '@nocoo/basalt/providers/accent'
 import { ThemeProvider } from '@nocoo/basalt/providers/theme'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import rootPkg from '../../../package.json'
 import { AppFrame } from './components/AppFrame.tsx'
 import { notify } from './components/notify.tsx'
 import { kiwyApi } from './services/api-client.ts'
 import { type KiwyRoute, parseRoute, routeToPath } from './viewmodels/navigation.state.ts'
+import { buildRuntimeStatusSignature } from './viewmodels/resources.state.ts'
 import { JobsView } from './views/JobsView.tsx'
 import { ModelsView } from './views/ModelsView.tsx'
 import { OverviewView } from './views/OverviewView.tsx'
@@ -46,6 +47,8 @@ import { PlaygroundView } from './views/PlaygroundView.tsx'
 import { ResourcesView } from './views/ResourcesView.tsx'
 import { UsageView } from './views/UsageView.tsx'
 import { VoicesView } from './views/VoicesView.tsx'
+
+const RUNTIME_REFRESH_INTERVAL_MS = 5000
 
 export function App() {
 	const [route, setRoute] = useState<KiwyRoute>(() => parseRoute(window.location.pathname))
@@ -64,14 +67,44 @@ export function App() {
 	const [usageSummary, setUsageSummary] = useState<UsageSummaryResponse | null>(null)
 	const [usageEvents, setUsageEvents] = useState<UsageEvent[]>([])
 	const [telemetry, setTelemetry] = useState<SystemTelemetryResponse | null>(null)
+	const runtimeRefreshInFlightRef = useRef(false)
+	const lastRuntimeSigRef = useRef('')
+
+	const refreshRuntimeState = useCallback(async () => {
+		if (runtimeRefreshInFlightRef.current) return
+		runtimeRefreshInFlightRef.current = true
+		try {
+			const [sysRes, modRes, rtRes] = await Promise.all([
+				kiwyApi.fetchSystemResources(),
+				kiwyApi.fetchModelsAndAliases(),
+				kiwyApi.fetchRuntimes(),
+			])
+			setResources(sysRes)
+			setModels(modRes.models)
+			setAliases(modRes.aliases)
+			setRuntimes(rtRes.runtimes)
+			lastRuntimeSigRef.current = buildRuntimeStatusSignature(rtRes.runtimes)
+		} catch {
+			// Keep last runtime snapshot during transient poll errors
+		} finally {
+			runtimeRefreshInFlightRef.current = false
+		}
+	}, [])
 
 	const pollTelemetry = useCallback(async () => {
 		try {
-			setTelemetry(await kiwyApi.fetchSystemTelemetry())
+			const next = await kiwyApi.fetchSystemTelemetry()
+			setTelemetry(next)
+			const nextSig = buildRuntimeStatusSignature(
+				next.runtimes.map((rt) => ({ id: rt.runtimeId, status: rt.status })),
+			)
+			if (lastRuntimeSigRef.current && nextSig !== lastRuntimeSigRef.current) {
+				void refreshRuntimeState()
+			}
 		} catch {
 			// Keep last telemetry snapshot during transient poll errors
 		}
-	}, [])
+	}, [refreshRuntimeState])
 
 	const refreshAll = useCallback(async () => {
 		setLoading(true)
@@ -95,6 +128,7 @@ export function App() {
 			setJobs(jobRes.jobs)
 			setUsageSummary(sumRes)
 			setUsageEvents(evRes.events)
+			lastRuntimeSigRef.current = buildRuntimeStatusSignature(rtRes.runtimes)
 		} catch (error) {
 			notify.danger('Failed to load Kiwy state', {
 				description: error instanceof Error ? error.message : undefined,
@@ -109,18 +143,42 @@ export function App() {
 	}, [refreshAll])
 
 	useEffect(() => {
+		const timer = window.setInterval(() => {
+			if (!document.hidden) {
+				void refreshRuntimeState()
+			}
+		}, RUNTIME_REFRESH_INTERVAL_MS)
+		const onVisibility = () => {
+			if (!document.hidden) {
+				void refreshRuntimeState()
+			}
+		}
+		document.addEventListener('visibilitychange', onVisibility)
+		return () => {
+			window.clearInterval(timer)
+			document.removeEventListener('visibilitychange', onVisibility)
+		}
+	}, [refreshRuntimeState])
+
+	useEffect(() => {
 		const onPop = () => setRoute(parseRoute(window.location.pathname))
 		window.addEventListener('popstate', onPop)
 		return () => window.removeEventListener('popstate', onPop)
 	}, [])
 
-	const navigate = useCallback((next: KiwyRoute) => {
-		const nextPath = routeToPath(next)
-		if (window.location.pathname !== nextPath) {
-			window.history.pushState(null, '', nextPath)
-		}
-		setRoute(next)
-	}, [])
+	const navigate = useCallback(
+		(next: KiwyRoute) => {
+			const nextPath = routeToPath(next)
+			if (window.location.pathname !== nextPath) {
+				window.history.pushState(null, '', nextPath)
+			}
+			setRoute(next)
+			if (next === 'overview' || next === 'models') {
+				void refreshRuntimeState()
+			}
+		},
+		[refreshRuntimeState],
+	)
 
 	const handleRunGc = async () => {
 		setGcRunning(true)
