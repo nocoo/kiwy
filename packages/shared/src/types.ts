@@ -383,16 +383,36 @@ export interface AudioDecisionResponse {
 export interface DiarizationSegmentEntry {
 	startMs: number
 	endMs: number
+	loSample?: number
+	hiSample?: number
+	run?: string
 	localSpeaker: number
 	speaker: string
+	voice?: string | null
 	overlap: boolean
+}
+
+export type DiarizationActivityTuple = [lo: number, hi: number, run: string]
+export type DiarizationAssignmentTuple = [run: string, voice: string | null]
+
+export interface DiarizationBatchEvent {
+	type: 'batch'
+	seq: number
+	lo: number
+	hi: number
+	activity: DiarizationActivityTuple[]
+	assignments: DiarizationAssignmentTuple[]
 }
 
 export interface DiarizationResponse {
 	task: 'diarization'
 	model: string
 	duration: number
+	sampleRate?: number
+	samples?: number
 	speakers: string[]
+	activity?: DiarizationActivityTuple[]
+	assignments?: DiarizationAssignmentTuple[]
 	segments: DiarizationSegmentEntry[]
 }
 

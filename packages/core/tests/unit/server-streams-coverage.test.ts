@@ -215,14 +215,13 @@ describe('server streaming, WebSocket proxy, SSE, and reaper coverage (unit)', (
 
 			const meetingFallback = await app.prepareDiarizationStream(
 				new Request(
-					'http://127.0.0.1/v1/audio/diarization/realtime?meeting_id=mtg-42&sampleRate=1000&minSwitchMs=-5',
+					'http://127.0.0.1/v1/audio/diarization/realtime?meeting_id=mtg-42&sampleRate=1000',
 				),
 			)
 			expect(meetingFallback.ok).toBe(true)
 			if (meetingFallback.ok) {
 				expect(meetingFallback.ctx.sessionId).toBe('mtg-42')
 				expect(meetingFallback.ctx.sampleRate).toBe(16000)
-				expect(meetingFallback.ctx.minSwitchMs).toBe(450)
 				// Simulate CONNECTING upstream close on finalize
 				let closeArgs: Array<unknown> = []
 				meetingFallback.ctx.upstream = {

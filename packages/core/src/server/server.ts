@@ -1943,7 +1943,11 @@ export class KiwyApp {
 			task: 'diarization',
 			model: model.id,
 			duration: diarResult.durationSec,
+			...(typeof diarResult.sampleRate === 'number' ? { sampleRate: diarResult.sampleRate } : {}),
+			...(typeof diarResult.samples === 'number' ? { samples: diarResult.samples } : {}),
 			speakers: diarResult.speakers,
+			...(diarResult.activity ? { activity: diarResult.activity } : {}),
+			...(diarResult.assignments ? { assignments: diarResult.assignments } : {}),
 			segments: diarResult.segments,
 		}
 		return this.jsonResponse(payload, 200, headers)
@@ -2401,7 +2405,6 @@ export class KiwyApp {
 					sessionId,
 					sampleRate: 16000,
 					prefix: 'atd',
-					minSwitchMs: 0,
 					prerollChunks,
 					startedAt: performance.now(),
 					pcmBytesReceived: 0,
@@ -2475,9 +2478,6 @@ export class KiwyApp {
 
 		const rawSr = Number(url.searchParams.get('sampleRate') ?? 16000)
 		const sampleRate = Number.isFinite(rawSr) && rawSr >= 8000 ? Math.round(rawSr) : 16000
-		const rawMinSwitch = Number(url.searchParams.get('minSwitchMs') ?? 450)
-		const minSwitchMs =
-			Number.isFinite(rawMinSwitch) && rawMinSwitch >= 0 ? Math.round(rawMinSwitch) : 450
 		const sessionId =
 			url.searchParams.get('session_id')?.trim() ||
 			url.searchParams.get('meeting_id')?.trim() ||
@@ -2497,7 +2497,6 @@ export class KiwyApp {
 					sessionId,
 					sampleRate,
 					prefix,
-					minSwitchMs,
 					prerollChunks: 0,
 					startedAt: performance.now(),
 					pcmBytesReceived: 0,
@@ -2659,7 +2658,6 @@ export interface DiarizationStreamContext {
 	sessionId: string
 	sampleRate: number
 	prefix: string
-	minSwitchMs: number
 	prerollChunks: number
 	startedAt: number
 	pcmBytesReceived: number
@@ -2736,7 +2734,6 @@ export function startKiwyServer(
 					upstreamUrl.searchParams.set('session_id', ctx.sessionId)
 					upstreamUrl.searchParams.set('sampleRate', String(ctx.sampleRate))
 					upstreamUrl.searchParams.set('prefix', ctx.prefix)
-					upstreamUrl.searchParams.set('minSwitchMs', String(ctx.minSwitchMs))
 					upstreamUrl.searchParams.set('weight_dir', ctx.lease.weightAbsDir)
 				}
 
@@ -2863,30 +2860,22 @@ function handleMockDiarizationBinaryFrame(
 ): void {
 	if (bytes.byteLength < 10) return
 	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-	const offsetMs = Number(view.getBigUint64(0, true))
+	const startSample = Number(view.getBigUint64(0, true))
 	const sampleCount = Math.floor((bytes.byteLength - 8) / 2)
-	const durationMs = Math.max(100, Math.round((sampleCount / ctx.sampleRate) * 1000))
+	if (sampleCount <= 0) return
 	const localSpeaker = ctx.mockChunkIndex % 2
-	const globalSpeaker = `${ctx.prefix}-${localSpeaker + 1}`
+	const run = `e0:s${localSpeaker}`
+	const voice = `${ctx.prefix}-${localSpeaker + 1}`
 	ctx.mockChunkIndex += 1
 
 	ws.send(
 		JSON.stringify({
-			type: 'diar_segment',
-			startMs: offsetMs,
-			endMs: offsetMs + durationMs,
-			localSpeaker,
-			globalSpeaker,
-			overlap: false,
-		}),
-	)
-	ws.send(
-		JSON.stringify({
-			type: 'speaker_active',
-			atMs: offsetMs + durationMs,
-			localSpeaker,
-			globalSpeaker,
-			overlap: false,
+			type: 'batch',
+			seq: ctx.mockChunkIndex,
+			lo: startSample,
+			hi: startSample + sampleCount,
+			activity: [[startSample, startSample + sampleCount, run]],
+			assignments: [[run, voice]],
 		}),
 	)
 }

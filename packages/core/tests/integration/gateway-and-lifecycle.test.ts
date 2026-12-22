@@ -442,12 +442,22 @@ describe('L3 Integration: live Bun loopback server, OpenAI /v1/*, and zero path 
 			ws.onerror = () => reject(new Error('realtime diarization ws failed'))
 		})
 
-		expect(received.some((e) => e.type === 'diar_segment' && e.globalSpeaker === 'speaker-1')).toBe(
-			true,
-		)
-		expect(
-			received.some((e) => e.type === 'speaker_active' && e.globalSpeaker === 'speaker-1'),
-		).toBe(true)
+		const batchEv = received.find((e) => e.type === 'batch') as
+			| {
+					type: string
+					seq: number
+					lo: number
+					hi: number
+					activity: Array<[number, number, string]>
+					assignments: Array<[string, string | null]>
+			  }
+			| undefined
+		expect(batchEv).toBeDefined()
+		expect(batchEv?.seq).toBe(1)
+		expect(batchEv?.lo).toBe(1000)
+		expect(batchEv?.hi).toBe(9000)
+		expect(batchEv?.activity).toEqual([[1000, 9000, 'e0:s0']])
+		expect(batchEv?.assignments).toEqual([['e0:s0', 'speaker-1']])
 		expect(received.some((e) => e.type === 'reset_ok')).toBe(true)
 		expect(received.some((e) => e.type === 'flushed')).toBe(true)
 		expect(containsHostPathLeak(received, forbidden)).toBe(false)

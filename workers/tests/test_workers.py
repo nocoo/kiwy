@@ -557,70 +557,175 @@ class StandardizedWorkersTest(unittest.TestCase):
         self.assertEqual(args.port, 18186)
         self.assertEqual(args.preset, "very_low")
 
-        # Binary PCM frame codec
+        # Binary sample-indexed PCM frame codec
         import struct
 
-        frame = struct.pack("<Q2h", 1200, 16384, -16384)
+        frame = struct.pack("<Q2h", 19200, 16384, -16384)
         decoded = mod.decode_pcm_binary_frame(frame)
         self.assertIsNotNone(decoded)
         assert decoded is not None
-        self.assertEqual(decoded[0], 1200)
+        self.assertEqual(decoded[0], 19200)
         self.assertAlmostEqual(decoded[1][0], 0.5, places=3)
         self.assertAlmostEqual(decoded[1][1], -0.5, places=3)
         self.assertIsNone(mod.decode_pcm_binary_frame(b"short"))
 
-        # Registry re-association & turn tracker debounce
-        reg = mod.GlobalSpeakerRegistry(prefix="speaker")
-        g0, m0 = reg.observe_local_speaker(0, [1.0, 0.0, 0.0, 0.0], 16)
-        g1, m1 = reg.observe_local_speaker(1, [0.0, 1.0, 0.0, 0.0], 16)
-        self.assertEqual((g0, g1), ("speaker-1", "speaker-2"))
-        self.assertIsNone(m0)
-        self.assertIsNone(m1)
-        g2, m2 = reg.observe_local_speaker(2, [0.999, 0.01, 0.0, 0.0], 16)
-        self.assertEqual(g2, "speaker-1")
-        self.assertIsNone(m2)
-        reg.reset_local_map()
-        g_after, _ = reg.observe_local_speaker(5, [0.02, 0.998, 0.0, 0.0], 16)
-        self.assertEqual(g_after, "speaker-2")
+        # 1. Missing ECAPA weights -> explicit unknown (None), zero bogus centroids
+        v_none = mod.VoiceVerifier(prefix="remote", embed_fn=None)
+        self.assertIsNone(v_none.observe_clean_excerpt("e0:s0", [0.1] * 24_000, 16000))
+        self.assertEqual(v_none.voice_ids(), [])
+        self.assertIsNone(v_none.assignment_for("e0:s0"))
 
-        class FakeDiarBackend:
-            loaded = True
+        # 2. ECAPA VoiceVerifier: returning-speaker recall, cannot-link enforcement & ambiguous abstention
+        def fake_embed(audio: list[float], _sr: int) -> list[float]:
+            avg = sum(audio) / max(1, len(audio))
+            if avg > 0.7:
+                return [1.0, 0.0, 0.0, 0.0]
+            if avg > 0.35:
+                return [0.707, 0.707, 0.0, 0.0]  # ambiguous halfway vector
+            return [0.0, 1.0, 0.0, 0.0]
 
-            def create_session(self, sample_rate: int = 16000, weight_dir=None):
-                return SimpleNamespace(sample_rate=sample_rate, idx=0)
+        verifier = mod.VoiceVerifier(
+            prefix="remote",
+            embed_fn=fake_embed,
+            min_excerpt_samples=1600,
+            max_excerpt_samples=4800,
+        )
+        self.assertEqual(verifier.observe_clean_excerpt("e0:s0", [0.9] * 2400, 16000), "remote-1")
+        self.assertEqual(verifier.observe_clean_excerpt("e0:s1", [0.1] * 2400, 16000), "remote-2")
+        # Returning voice across epoch rotation matches cleanly
+        self.assertEqual(verifier.observe_clean_excerpt("e1:s3", [0.88] * 2400, 16000), "remote-1")
+        # Ambiguous equidistant excerpt stays unknown (no margin)
+        self.assertIsNone(verifier.observe_clean_excerpt("e1:s4", [0.5] * 2400, 16000))
+        # Cannot-link prevents merging simultaneous speaker into remote-1 even with similar excerpt
+        verifier.record_simultaneous(["e0:s0", "e0:s2"])
+        self.assertIsNone(verifier.observe_clean_excerpt("e0:s2", [0.9] * 2400, 16000))
 
-            def feed_pcm(self, session, pcm, offset_ms: int):
-                session.idx += 1
-                spk = 0 if session.idx == 1 else 1
-                emb = [1.0, 0.0, 0.0, 0.0] if spk == 0 else [0.0, 1.0, 0.0, 0.0]
-                return mod.EngineFeedResult(
-                    segments=[mod.RawDiarSegment(offset_ms, offset_ms + 500, spk, False)],
-                    embeddings=[mod.SpeakerEmbeddingSample(spk, emb, 16)],
+        # 3. Real streaming contract: packet-size invariance, rotation lookahead drain, and honest gap handling
+        class FakeNemotronModel:
+            config = SimpleNamespace(
+                output_subsampling_factor=1,
+                processor_config=SimpleNamespace(hop_length=160),
+            )
+
+            def init_streaming_state(self):
+                return SimpleNamespace(
+                    buf=[],
+                    frames_processed=0,
+                    finished=False,
                 )
 
-            def flush(self, _session):
-                return mod.EngineFeedResult()
+            def feed(self, audio, state, sample_rate=16000, *, final=False, **_kwargs):
+                state.buf.extend(audio)
+                hop = 160
+                lookahead = 0 if final else 320  # 2-frame lookahead
+                usable = max(0, len(state.buf) - lookahead)
+                n_frames = usable // hop
+                probs = []
+                for _ in range(n_frames):
+                    frame_samples = state.buf[:hop]
+                    del state.buf[:hop]
+                    mean_val = sum(frame_samples) / hop
+                    if mean_val > 0.7:
+                        probs.append([0.95, 0.05])
+                    elif mean_val > 0.05:
+                        probs.append([0.05, 0.95])
+                    else:
+                        probs.append([0.02, 0.02])
+                    state.frames_processed += 1
+                state.finished = final
+                return SimpleNamespace(speaker_probs=probs), state
 
-            def unload(self):
-                self.loaded = False
+        # Build 3.2s audio (200 frames): 0..1.6s speaker A (0.9), 1.6..3.2s speaker B (0.1)
+        full_pcm = [0.9] * 25_600 + [0.1] * 25_600
 
-        state = mod.MlxAudioDiarizerState(
+        def run_with_chunk_sizes(sizes: list[int], recycle_frames: int = 10_000):
+            be = mod.NemotronStreamingBackend(
+                weight_dir="/tmp/nemotron",
+                model_id="nemotron-3-diarization-8bit",
+                recycle_frames=recycle_frames,
+                loader_fn=lambda _w: FakeNemotronModel(),
+                embed_fn=fake_embed,
+            )
+            sess = be.create_session(16000)
+            v = mod.VoiceVerifier(prefix="remote", embed_fn=fake_embed, min_excerpt_samples=8000)
+            batches = []
+            pos = 0
+            idx = 0
+            while pos < len(full_pcm):
+                sz = sizes[idx % len(sizes)]
+                idx += 1
+                chunk = full_pcm[pos : pos + sz]
+                batches.extend(be.feed_pcm(sess, chunk, pos, v))
+                pos += len(chunk)
+            batches.extend(be.flush(sess, v))
+            # Check strict monotonicity and contiguous lo==prev.hi
+            for b_idx in range(1, len(batches)):
+                self.assertEqual(batches[b_idx].lo, batches[b_idx - 1].hi)
+                self.assertEqual(batches[b_idx].seq, batches[b_idx - 1].seq + 1)
+            merged = mod._merge_activity_intervals([a for b in batches for a in b.activity])
+            resolved = [(lo, hi, v.assignment_for(run)) for lo, hi, run in merged]
+            return batches, resolved
+
+        _, inv_10ms = run_with_chunk_sizes([160])
+        _, inv_20ms = run_with_chunk_sizes([320])
+        _, inv_480ms = run_with_chunk_sizes([7680])
+        _, inv_irreg = run_with_chunk_sizes([173, 519, 1024, 97])
+        self.assertEqual(inv_10ms, [(0, 25_600, "remote-1"), (25_600, 51_200, "remote-2")])
+        self.assertEqual(inv_20ms, inv_10ms)
+        self.assertEqual(inv_480ms, inv_10ms)
+        self.assertEqual(inv_irreg, inv_10ms)
+
+        # Rotation at 120 frames drains lookahead cleanly with zero lost samples and fresh epoch run IDs
+        rot_batches, rot_resolved = run_with_chunk_sizes([1280], recycle_frames=120)
+        self.assertTrue(any(run.startswith("e0:") for b in rot_batches for _, _, run in b.activity))
+        self.assertTrue(any(run.startswith("e1:") for b in rot_batches for _, _, run in b.activity))
+        self.assertEqual(rot_batches[-1].hi, 51_200)
+        self.assertEqual(rot_resolved[0][2], "remote-1")
+        self.assertEqual(rot_resolved[-1][2], "remote-2")
+
+        # 9-second discontinuity gap stays truthfully uncovered (never backdated)
+        gap_be = mod.NemotronStreamingBackend(
             weight_dir="/tmp/nemotron",
             model_id="nemotron-3-diarization-8bit",
-            backend=FakeDiarBackend(),
+            loader_fn=lambda _w: FakeNemotronModel(),
+            embed_fn=fake_embed,
+        )
+        gap_sess = gap_be.create_session(16000)
+        gap_v = mod.VoiceVerifier(prefix="remote", embed_fn=fake_embed, min_excerpt_samples=8000)
+        b1 = gap_be.feed_pcm(gap_sess, [0.9] * 16_000, 0, gap_v)
+        b2 = gap_be.feed_pcm(gap_sess, [0.1] * 16_000, 16_000 + 9 * 16_000, gap_v)
+        b3 = gap_be.flush(gap_sess, gap_v)
+        all_gap = b1 + b2 + b3
+        self.assertTrue(any(b.hi == 16_000 for b in all_gap))
+        self.assertTrue(any(b.lo == 160_000 for b in all_gap))
+        self.assertFalse(any(b.lo < 160_000 and b.hi > 16_000 for b in all_gap))
+
+        # 4. Batch diarize_audio_file shares exact same backend & VoiceVerifier
+        batch_state = mod.MlxAudioDiarizerState(
+            weight_dir="/tmp/nemotron",
+            model_id="nemotron-3-diarization-8bit",
+            backend=mod.NemotronStreamingBackend(
+                weight_dir="/tmp/nemotron",
+                model_id="nemotron-3-diarization-8bit",
+                loader_fn=lambda _w: FakeNemotronModel(),
+                embed_fn=fake_embed,
+            ),
         )
         payload, decode_ms = mod.diarize_audio_file(
-            state,
+            batch_state,
             "/tmp/meeting.wav",
             prefix="speaker",
-            audio_loader_fn=lambda _p: ([0.1] * 16000, 16000),
+            audio_loader_fn=lambda _p: (full_pcm, 16000),
         )
         self.assertGreaterEqual(decode_ms, 0.0)
         self.assertEqual(payload["task"], "diarization")
+        self.assertEqual(payload["sampleRate"], 16000)
+        self.assertEqual(payload["samples"], len(full_pcm))
         self.assertEqual(payload["speakers"], ["speaker-1", "speaker-2"])
-        self.assertEqual(len(payload["segments"]), 3)
-        state.unload()
-        self.assertEqual(state.health_payload()["loadedModels"], [])
+        self.assertEqual(payload["activity"], [[0, 25_600, "e0:s0"], [25_600, 51_200, "e0:s1"]])
+        self.assertEqual(len(payload["segments"]), 2)
+        batch_state.unload()
+        self.assertEqual(batch_state.health_payload()["loadedModels"], [])
 
     def test_mlx_fish_thinker_worker_contract(self) -> None:
         import base64

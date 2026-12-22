@@ -5,6 +5,8 @@ import type {
 	AudioDecisionQuery,
 	ChatCompletionMessage,
 	ChatCompletionResponse,
+	DiarizationActivityTuple,
+	DiarizationAssignmentTuple,
 	DiarizationSegmentEntry,
 	DriverKind,
 	OpenAiWordTiming,
@@ -125,7 +127,11 @@ export interface NormalizedDiarizationRequest {
 export interface NormalizedDiarizationResult {
 	model: string
 	durationSec: number
+	sampleRate?: number
+	samples?: number
 	speakers: string[]
+	activity?: DiarizationActivityTuple[]
+	assignments?: DiarizationAssignmentTuple[]
 	segments: DiarizationSegmentEntry[]
 	decodeMs: number
 	warnings: string[]

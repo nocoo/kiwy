@@ -3,11 +3,11 @@ from __future__ import annotations
 import argparse
 from array import array
 import asyncio
-from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 import gc
 import json
+import math
 import os
 from pathlib import Path
 import struct
@@ -21,54 +21,47 @@ _WORKER_DIR = str(Path(__file__).resolve().parent)
 if _WORKER_DIR not in sys.path:
     sys.path.insert(0, _WORKER_DIR)
 
-from speaker_registry import GlobalSpeakerRegistry  # noqa: E402
-from turn_tracker import DiarizationTurnTracker, DiarizedSegment  # noqa: E402
+from voice_verifier import (  # noqa: E402
+    DEFAULT_MAX_EXCERPT_SAMPLES,
+    DEFAULT_MIN_EXCERPT_SAMPLES,
+    EmbedFn,
+    VoiceVerifier,
+    load_ecapa_embed_fn,
+)
 
 DEFAULT_PRESET = "very_low"
 DEFAULT_RECYCLE_FRAMES = 270_000  # 45 minutes at 10ms hop
+DEFAULT_HOP_SAMPLES = 160  # 10ms at 16 kHz
+RING_BUFFER_MAX_SAMPLES = 16_000 * 60  # 60s bounded mono PCM ring per session
+ACTIVE_THRESHOLD = 0.5
+CLEAN_SOLO_THRESHOLD = 0.7
+CLEAN_OTHER_MAX = 0.2
 
 
 @dataclass(frozen=True)
-class RawDiarSegment:
-    start_ms: int
-    end_ms: int
-    local_speaker: int
-    overlap: bool = False
+class Batch:
+    seq: int
+    lo: int
+    hi: int
+    activity: tuple[tuple[int, int, str], ...]
+    assignments: tuple[tuple[str, str | None], ...]
 
-
-@dataclass(frozen=True)
-class SpeakerEmbeddingSample:
-    local_speaker: int
-    embedding: Sequence[float]
-    frame_count: int
-
-
-@dataclass
-class EngineFeedResult:
-    segments: list[RawDiarSegment] = field(default_factory=list)
-    embeddings: list[SpeakerEmbeddingSample] = field(default_factory=list)
-    local_state_reset: bool = False
-
-
-def mark_segment_overlaps(segments: list[tuple[int, int, int]]) -> list[RawDiarSegment]:
-    out: list[RawDiarSegment] = []
-    for i, (s1, e1, spk1) in enumerate(segments):
-        is_overlap = False
-        for j, (s2, e2, spk2) in enumerate(segments):
-            if i == j or spk1 == spk2:
-                continue
-            if min(e1, e2) - max(s1, s2) >= 80:
-                is_overlap = True
-                break
-        out.append(RawDiarSegment(start_ms=s1, end_ms=e1, local_speaker=spk1, overlap=is_overlap))
-    return out
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "type": "batch",
+            "seq": self.seq,
+            "lo": self.lo,
+            "hi": self.hi,
+            "activity": [[a_lo, a_hi, run] for a_lo, a_hi, run in self.activity],
+            "assignments": [[run, voice] for run, voice in self.assignments],
+        }
 
 
 def decode_pcm_binary_frame(payload: bytes) -> tuple[int, list[float]] | None:
-    """Decode [uint64 LE offsetMs][Int16LE PCM] frame into (offset_ms, float samples in [-1, 1])."""
+    """Decode [uint64 LE startSample][Int16LE PCM] frame into (start_sample, float samples in [-1, 1])."""
     if len(payload) < 10:
         return None
-    (offset_ms,) = struct.unpack_from("<Q", payload, 0)
+    (start_sample,) = struct.unpack_from("<Q", payload, 0)
     pcm_bytes = payload[8:]
     usable = len(pcm_bytes) - (len(pcm_bytes) % 2)
     if usable <= 0:
@@ -78,7 +71,7 @@ def decode_pcm_binary_frame(payload: bytes) -> tuple[int, list[float]] | None:
     if sys.byteorder != "little":
         samples_i16.byteswap()
     pcm_f32 = [s / 32768.0 for s in samples_i16]
-    return int(offset_ms), pcm_f32
+    return int(start_sample), pcm_f32
 
 
 def clear_mlx_cache() -> None:
@@ -109,61 +102,106 @@ def current_vram_mb(loaded: bool) -> float:
     return 150.0
 
 
-def process_engine_result(
-    result: EngineFeedResult,
-    registry: GlobalSpeakerRegistry,
-    tracker: DiarizationTurnTracker,
-) -> list[dict[str, Any]]:
-    out_events: list[dict[str, Any]] = []
-    for emb_sample in result.embeddings:
-        _, merge_ev = registry.observe_local_speaker(
-            emb_sample.local_speaker,
-            emb_sample.embedding,
-            emb_sample.frame_count,
-        )
-        if merge_ev is not None:
-            tracker.remap_speaker(merge_ev.from_speaker, merge_ev.into_speaker)
-            out_events.append(
-                {
-                    "type": "speaker_merged",
-                    "fromSpeaker": merge_ev.from_speaker,
-                    "intoSpeaker": merge_ev.into_speaker,
-                    "similarity": merge_ev.similarity,
-                }
-            )
+class _PcmRingBuffer:
+    """Bounded absolute-sample-indexed mono float32 ring for clean ECAPA excerpt slicing."""
 
-    diarized = [
-        DiarizedSegment(
-            start_ms=seg.start_ms,
-            end_ms=seg.end_ms,
-            local_speaker=seg.local_speaker,
-            global_speaker=registry.resolve_local(seg.local_speaker),
-            overlap=seg.overlap,
-        )
-        for seg in result.segments
-    ]
-    out_events.extend(tracker.ingest(diarized))
+    def __init__(self, max_samples: int = RING_BUFFER_MAX_SAMPLES) -> None:
+        self._max_samples = max(16_000, int(max_samples))
+        self._start_sample = 0
+        self._samples: list[float] = []
 
-    if result.local_state_reset:
-        registry.reset_local_map()
+    @property
+    def start_sample(self) -> int:
+        return self._start_sample
 
-    return out_events
+    @property
+    def end_sample(self) -> int:
+        return self._start_sample + len(self._samples)
+
+    def clear(self, next_start: int = 0) -> None:
+        self._start_sample = max(0, int(next_start))
+        self._samples.clear()
+
+    def append(self, start_sample: int, pcm: Sequence[float]) -> None:
+        if not pcm:
+            return
+        if not self._samples or start_sample != self.end_sample:
+            self._start_sample = start_sample
+            self._samples = list(pcm)
+        else:
+            self._samples.extend(pcm)
+        overflow = len(self._samples) - self._max_samples
+        if overflow > 0:
+            del self._samples[:overflow]
+            self._start_sample += overflow
+
+    def slice_range(self, lo: int, hi: int) -> list[float]:
+        if hi <= lo or not self._samples:
+            return []
+        s0 = max(lo, self._start_sample)
+        s1 = min(hi, self.end_sample)
+        if s1 <= s0:
+            return []
+        return self._samples[s0 - self._start_sample : s1 - self._start_sample]
+
+    def slice_spans(self, spans: Sequence[tuple[int, int]], max_samples: int) -> list[float]:
+        if not spans or max_samples <= 0 or not self._samples:
+            return []
+        chunks: list[list[float]] = []
+        remaining = max_samples
+        # Prefer the most recent clean spans when capping at max_samples
+        for lo, hi in reversed(spans):
+            if remaining <= 0:
+                break
+            seg = self.slice_range(lo, hi)
+            if not seg:
+                continue
+            if len(seg) > remaining:
+                seg = seg[-remaining:]
+            chunks.append(seg)
+            remaining -= len(seg)
+        if not chunks:
+            return []
+        chunks.reverse()
+        out: list[float] = []
+        for c in chunks:
+            out.extend(c)
+        return out
 
 
 @dataclass
 class _NemotronSession:
     state: Any
     sample_rate: int
-    step_samples: int
-    buffer: Any = None
-    base_offset_ms: int | None = None
-    latest_offset_ms: int = 0
+    hop_samples: int
+    epoch: int = 0
+    batch_seq: int = 0
+    base_sample: int | None = None
+    expected_next_sample: int | None = None
+    frames_emitted: int = 0
+    last_emitted_hi: int = 0
     seen_local_speakers: set[int] = field(default_factory=set)
-    last_extracted_frames: int = 0
+    pcm_ring: _PcmRingBuffer = field(default_factory=_PcmRingBuffer)
+    clean_spans_by_run: dict[str, list[tuple[int, int]]] = field(default_factory=dict)
+    clean_samples_by_run: dict[str, int] = field(default_factory=dict)
+    last_verified_samples_by_run: dict[str, int] = field(default_factory=dict)
+    last_emitted_assignment: dict[str, str | None] = field(default_factory=dict)
+
+
+def _to_probs_2d(raw_probs: Any) -> list[list[float]]:
+    if raw_probs is None:
+        return []
+    if hasattr(raw_probs, "tolist"):
+        rows = raw_probs.tolist()
+    else:
+        rows = list(raw_probs)
+    if not rows:
+        return []
+    return [[float(v) for v in row] for row in rows]
 
 
 class NemotronStreamingBackend:
-    """Real MLX Nemotron-3-Diarization-8bit streaming & batch backend."""
+    """Real MLX Nemotron-3-Diarization-8bit streaming & batch backend emitting sample-indexed Batches."""
 
     def __init__(
         self,
@@ -172,19 +210,34 @@ class NemotronStreamingBackend:
         *,
         preset: str = DEFAULT_PRESET,
         recycle_frames: int = DEFAULT_RECYCLE_FRAMES,
+        ecapa_weight_dir: str | None = None,
         loader_fn: Any = None,
+        embed_fn: EmbedFn | None = None,
+        embed_loader_fn: Callable[[str | None], EmbedFn | None] | None = None,
     ) -> None:
         self.weight_dir = weight_dir
         self.model_id = model_id
         self.preset = preset
-        self.recycle_frames = recycle_frames
+        self.recycle_frames = max(1, int(recycle_frames))
+        self.ecapa_weight_dir = ecapa_weight_dir
         self._loader_fn = loader_fn
+        self._explicit_embed_fn = embed_fn
+        self._embed_loader_fn = embed_loader_fn or load_ecapa_embed_fn
         self._model: Any = None
-        self._mx: Any = None
+        self._loaded_embed_fn: EmbedFn | None = None
+        self._embed_attempted = False
 
     @property
     def loaded(self) -> bool:
         return self._model is not None
+
+    def get_embed_fn(self) -> EmbedFn | None:
+        if self._explicit_embed_fn is not None:
+            return self._explicit_embed_fn
+        if not self._embed_attempted:
+            self._embed_attempted = True
+            self._loaded_embed_fn = self._embed_loader_fn(self.ecapa_weight_dir)
+        return self._loaded_embed_fn
 
     def ensure_loaded(self, weight_dir: str | None = None) -> Any:
         target = (weight_dir or self.weight_dir).strip()
@@ -194,10 +247,8 @@ class NemotronStreamingBackend:
             self._model = self._loader_fn(target)
             return self._model
 
-        import mlx.core as mx  # type: ignore[import-not-found]
         from mlx_audio.vad import load as load_vad  # type: ignore[import-not-found]
 
-        self._mx = mx
         try:
             model = load_vad(target, strict=True, local_files_only=True)
         except TypeError:
@@ -215,160 +266,310 @@ class NemotronStreamingBackend:
         self._model = model
         return self._model
 
+    def _hop_samples_for_model(self, model: Any) -> int:
+        cfg = getattr(model, "config", None)
+        proc = getattr(cfg, "processor_config", None) or getattr(model, "_processor_config", None)
+        hop_length = int(getattr(proc, "hop_length", DEFAULT_HOP_SAMPLES))
+        out_factor = int(getattr(cfg, "output_subsampling_factor", 1))
+        return max(1, hop_length * max(1, out_factor))
+
     def create_session(
         self, sample_rate: int = 16000, weight_dir: str | None = None
     ) -> _NemotronSession:
-        import numpy as np  # type: ignore[import-not-found]
-
         model = self.ensure_loaded(weight_dir)
-        chunk_len = int(model.config.modules_config.chunk_len)
-        step_samples = int(round((chunk_len * 0.08) * sample_rate))
         state = model.init_streaming_state()
         return _NemotronSession(
             state=state,
             sample_rate=sample_rate,
-            step_samples=max(1600, step_samples),
-            buffer=np.zeros(0, dtype=np.float32),
+            hop_samples=self._hop_samples_for_model(model),
         )
 
-    def _extract_embeddings(self, state: Any) -> list[SpeakerEmbeddingSample]:
-        import numpy as np  # type: ignore[import-not-found]
+    def _probs_to_batch(
+        self,
+        session: _NemotronSession,
+        probs_2d: list[list[float]],
+        verifier: VoiceVerifier,
+        sent_hi: int,
+    ) -> Batch | None:
+        delta_frames = len(probs_2d)
+        if delta_frames == 0 or session.base_sample is None:
+            return None
 
-        mx = self._mx
-        chunks_arr: list[Any] = []
-        chunks_preds: list[Any] = []
+        hop = session.hop_samples
+        batch_lo = session.base_sample + session.frames_emitted * hop
+        raw_hi = batch_lo + delta_frames * hop
+        batch_hi = min(raw_hi, sent_hi) if sent_hi > batch_lo else batch_lo
+        session.frames_emitted += delta_frames
+        session.last_emitted_hi = max(session.last_emitted_hi, batch_hi)
 
-        if state.spkcache.shape[1] > 0:
-            chunks_arr.append(np.array(state.spkcache[0].astype(mx.float32)))
-            chunks_preds.append(np.array(state.spkcache_preds[0].astype(mx.float32)))
-        if state.fifo.shape[1] > 0:
-            chunks_arr.append(np.array(state.fifo[0].astype(mx.float32)))
-            chunks_preds.append(np.array(state.fifo_preds[0].astype(mx.float32)))
+        if batch_hi <= batch_lo:
+            return None
 
-        if not chunks_arr:
-            return []
+        n_spk = len(probs_2d[0])
+        active_runs_open: dict[int, int] = {}
+        clean_runs_open: dict[int, int] = {}
+        activity_list: list[tuple[int, int, str]] = []
+        active_run_ids: set[str] = set()
+        touched_clean_runs: set[str] = set()
 
-        arr = np.concatenate(chunks_arr, axis=0)
-        preds = np.concatenate(chunks_preds, axis=0)
-        n_spk = preds.shape[1]
-        samples: list[SpeakerEmbeddingSample] = []
+        def _run_id(spk: int) -> str:
+            return f"e{session.epoch}:s{spk}"
 
-        for spk in range(n_spk):
-            if n_spk > 1:
-                other_max = np.delete(preds, spk, axis=1).max(axis=1)
-                mask = (preds[:, spk] > 0.7) & (other_max < 0.2)
+        def _flush_active(spk: int, end_sample: int) -> None:
+            start_s = active_runs_open.pop(spk, None)
+            if start_s is None:
+                return
+            a_lo = max(batch_lo, start_s)
+            a_hi = min(batch_hi, end_sample)
+            if a_hi > a_lo:
+                rid = _run_id(spk)
+                activity_list.append((a_lo, a_hi, rid))
+                active_run_ids.add(rid)
+                session.seen_local_speakers.add(spk)
+
+        def _flush_clean(spk: int, end_sample: int) -> None:
+            start_s = clean_runs_open.pop(spk, None)
+            if start_s is None:
+                return
+            c_lo = max(batch_lo, start_s)
+            c_hi = min(batch_hi, end_sample)
+            if c_hi <= c_lo:
+                return
+            rid = _run_id(spk)
+            spans = session.clean_spans_by_run.setdefault(rid, [])
+            if spans and spans[-1][1] == c_lo:
+                spans[-1] = (spans[-1][0], c_hi)
             else:
-                mask = preds[:, spk] > 0.7
-            count = int(mask.sum())
-            if count >= 12:
-                vec = arr[mask].mean(axis=0).tolist()
-                samples.append(
-                    SpeakerEmbeddingSample(local_speaker=spk, embedding=vec, frame_count=count)
+                spans.append((c_lo, c_hi))
+                if len(spans) > 64:
+                    del spans[: len(spans) - 64]
+            session.clean_samples_by_run[rid] = session.clean_samples_by_run.get(rid, 0) + (
+                c_hi - c_lo
+            )
+            touched_clean_runs.add(rid)
+
+        for t, row in enumerate(probs_2d):
+            frame_lo = batch_lo + t * hop
+            frame_hi = min(batch_hi, frame_lo + hop)
+            if frame_hi <= frame_lo:
+                continue
+
+            active_spks: list[int] = []
+            for spk in range(n_spk):
+                if row[spk] >= ACTIVE_THRESHOLD:
+                    active_spks.append(spk)
+                    if spk not in active_runs_open:
+                        active_runs_open[spk] = frame_lo
+                elif spk in active_runs_open:
+                    _flush_active(spk, frame_lo)
+
+            if len(active_spks) >= 2:
+                verifier.record_simultaneous(_run_id(s) for s in active_spks)
+
+            for spk in range(n_spk):
+                other_max = max((row[o] for o in range(n_spk) if o != spk), default=0.0)
+                is_clean_solo = row[spk] > CLEAN_SOLO_THRESHOLD and other_max < CLEAN_OTHER_MAX
+                if is_clean_solo:
+                    if spk not in clean_runs_open:
+                        clean_runs_open[spk] = frame_lo
+                elif spk in clean_runs_open:
+                    _flush_clean(spk, frame_lo)
+
+        for spk in list(active_runs_open.keys()):
+            _flush_active(spk, batch_hi)
+        for spk in list(clean_runs_open.keys()):
+            _flush_clean(spk, batch_hi)
+
+        # Verify runs with >= 1.5s clean audio via ECAPA-TDNN
+        updated_assignments: dict[str, str | None] = {}
+        min_req = verifier.min_excerpt_samples
+        max_req = verifier.max_excerpt_samples
+        for rid in touched_clean_runs:
+            total_clean = session.clean_samples_by_run.get(rid, 0)
+            last_ver = session.last_verified_samples_by_run.get(rid, 0)
+            if total_clean < min_req:
+                continue
+            already_assigned = verifier.assignment_for(rid) is not None
+            # Re-verify unassigned runs on every +0.5s clean audio; refine assigned runs at most once more up to 3s
+            step = min_req // 3 if not already_assigned else min_req
+            if last_ver > 0 and (total_clean - last_ver) < step:
+                continue
+            if already_assigned and last_ver >= max_req:
+                continue
+            spans = session.clean_spans_by_run.get(rid, ())
+            excerpt = session.pcm_ring.slice_spans(spans, max_req)
+            if len(excerpt) < min_req:
+                continue
+            session.last_verified_samples_by_run[rid] = total_clean
+            voice = verifier.observe_clean_excerpt(rid, excerpt, session.sample_rate)
+            if session.last_emitted_assignment.get(rid) != voice:
+                updated_assignments[rid] = voice
+
+        for rid in active_run_ids:
+            voice = verifier.assignment_for(rid)
+            if rid not in updated_assignments:
+                updated_assignments[rid] = voice
+
+        for rid, voice in updated_assignments.items():
+            session.last_emitted_assignment[rid] = voice
+
+        activity_list.sort(key=lambda item: (item[0], item[1], item[2]))
+        assignments_tuple = tuple(sorted(updated_assignments.items(), key=lambda pair: pair[0]))
+
+        session.batch_seq += 1
+        return Batch(
+            seq=session.batch_seq,
+            lo=batch_lo,
+            hi=batch_hi,
+            activity=tuple(activity_list),
+            assignments=assignments_tuple,
+        )
+
+    def _drain_and_rotate(
+        self,
+        session: _NemotronSession,
+        verifier: VoiceVerifier,
+        *,
+        next_base_sample: int | None,
+        preserve_tail_remainder: bool,
+    ) -> list[Batch]:
+        out_batches: list[Batch] = []
+        if session.base_sample is not None and not getattr(session.state, "finished", False):
+            sent_hi = session.expected_next_sample or session.last_emitted_hi
+            out_final, session.state = self._model.feed(
+                [],
+                session.state,
+                sample_rate=session.sample_rate,
+                final=True,
+                threshold=ACTIVE_THRESHOLD,
+                min_duration=0.0,
+                merge_gap=0.0,
+            )
+            probs = _to_probs_2d(getattr(out_final, "speaker_probs", None))
+            batch = self._probs_to_batch(session, probs, verifier, sent_hi)
+            if batch is not None:
+                out_batches.append(batch)
+
+        prev_sent_hi = session.expected_next_sample or session.last_emitted_hi
+        drain_hi = session.last_emitted_hi
+        remainder: list[float] = []
+        if preserve_tail_remainder and prev_sent_hi > drain_hi:
+            remainder = session.pcm_ring.slice_range(drain_hi, prev_sent_hi)
+
+        session.epoch += 1
+        session.state = self._model.init_streaming_state()
+        session.frames_emitted = 0
+        session.seen_local_speakers.clear()
+        session.clean_spans_by_run.clear()
+        session.clean_samples_by_run.clear()
+        session.last_verified_samples_by_run.clear()
+
+        if next_base_sample is not None:
+            session.base_sample = next_base_sample
+            session.last_emitted_hi = next_base_sample
+            session.expected_next_sample = next_base_sample
+            session.pcm_ring.clear(next_base_sample)
+        else:
+            session.base_sample = drain_hi
+            session.last_emitted_hi = drain_hi
+            if remainder:
+                # Re-seed the <10ms sub-hop tail so next_batch.lo == prev_batch.hi with zero dropped samples
+                out_rem, session.state = self._model.feed(
+                    remainder,
+                    session.state,
+                    sample_rate=session.sample_rate,
+                    final=False,
+                    threshold=ACTIVE_THRESHOLD,
+                    min_duration=0.0,
+                    merge_gap=0.0,
                 )
-        return samples
+                rem_probs = _to_probs_2d(getattr(out_rem, "speaker_probs", None))
+                rem_batch = self._probs_to_batch(session, rem_probs, verifier, prev_sent_hi)
+                if rem_batch is not None:
+                    out_batches.append(rem_batch)
+
+        return out_batches
 
     def feed_pcm(
-        self, session: _NemotronSession, pcm_samples: Sequence[float], offset_ms: int
-    ) -> EngineFeedResult:
-        import numpy as np  # type: ignore[import-not-found]
+        self,
+        session: _NemotronSession,
+        pcm_samples: Sequence[float],
+        start_sample: int,
+        verifier: VoiceVerifier,
+    ) -> list[Batch]:
+        if not pcm_samples:
+            return []
 
-        pcm_f32 = np.asarray(pcm_samples, dtype=np.float32)
-        if pcm_f32.size == 0:
-            return EngineFeedResult()
+        start_sample = max(0, int(start_sample))
+        out_batches: list[Batch] = []
 
-        if session.base_offset_ms is None:
-            session.base_offset_ms = offset_ms
-        session.latest_offset_ms = offset_ms + int(round((pcm_f32.size / session.sample_rate) * 1000))
-        session.buffer = (
-            np.concatenate([session.buffer, pcm_f32]) if session.buffer.size > 0 else pcm_f32.copy()
-        )
+        if session.expected_next_sample is not None:
+            if start_sample > session.expected_next_sample:
+                # Real pause/discontinuity gap: drain lookahead truthfully and leave the gap uncovered
+                out_batches.extend(
+                    self._drain_and_rotate(
+                        session,
+                        verifier,
+                        next_base_sample=start_sample,
+                        preserve_tail_remainder=False,
+                    )
+                )
+            elif start_sample < session.expected_next_sample:
+                overlap = session.expected_next_sample - start_sample
+                if overlap >= len(pcm_samples):
+                    return []
+                pcm_samples = pcm_samples[overlap:]
+                start_sample = session.expected_next_sample
 
-        collected_raw: list[tuple[int, int, int]] = []
-        embeddings: list[SpeakerEmbeddingSample] = []
-        local_reset = False
+        if session.base_sample is None:
+            session.base_sample = start_sample
+            session.last_emitted_hi = start_sample
 
-        while session.buffer.size >= session.step_samples:
-            chunk = session.buffer[: session.step_samples]
-            session.buffer = session.buffer[session.step_samples :]
-            out, session.state = self._model.feed(
-                chunk,
-                session.state,
-                sample_rate=session.sample_rate,
-                threshold=0.5,
-                min_duration=0.0,
-                merge_gap=0.0,
-            )
-            for seg in out.segments:
-                start_ms = session.base_offset_ms + int(round(float(seg.start) * 1000))
-                end_ms = session.base_offset_ms + int(round(float(seg.end) * 1000))
-                if end_ms > start_ms:
-                    collected_raw.append((start_ms, end_ms, int(seg.speaker)))
+        sent_hi = start_sample + len(pcm_samples)
+        session.expected_next_sample = sent_hi
+        session.pcm_ring.append(start_sample, pcm_samples)
 
-        segments = mark_segment_overlaps(collected_raw)
-        frames_now = int(getattr(session.state, "frames_processed", 0))
-        if frames_now - session.last_extracted_frames >= 120 or segments:
-            embeddings = self._extract_embeddings(session.state)
-            session.last_extracted_frames = frames_now
-            for sample in embeddings:
-                session.seen_local_speakers.add(sample.local_speaker)
-
-        if frames_now >= self.recycle_frames or len(session.seen_local_speakers) >= 8:
-            session.state = self._model.init_streaming_state()
-            session.base_offset_ms = session.latest_offset_ms
-            session.seen_local_speakers.clear()
-            session.last_extracted_frames = 0
-            local_reset = True
-
-        return EngineFeedResult(
-            segments=segments,
-            embeddings=embeddings,
-            local_state_reset=local_reset,
-        )
-
-    def flush(self, session: _NemotronSession) -> EngineFeedResult:
-        import numpy as np  # type: ignore[import-not-found]
-
-        if session.base_offset_ms is None:
-            return EngineFeedResult()
-
-        raw_tuples: list[tuple[int, int, int]] = []
-        if session.buffer.size > 0:
-            out, session.state = self._model.feed(
-                session.buffer,
-                session.state,
-                sample_rate=session.sample_rate,
-                threshold=0.5,
-                min_duration=0.0,
-                merge_gap=0.0,
-            )
-            session.buffer = np.zeros(0, dtype=np.float32)
-            for seg in out.segments:
-                s = session.base_offset_ms + int(round(float(seg.start) * 1000))
-                e = session.base_offset_ms + int(round(float(seg.end) * 1000))
-                if e > s:
-                    raw_tuples.append((s, e, int(seg.speaker)))
-
-        out_final, session.state = self._model.feed(
-            [],
+        out, session.state = self._model.feed(
+            pcm_samples,
             session.state,
             sample_rate=session.sample_rate,
-            final=True,
-            threshold=0.5,
+            final=False,
+            threshold=ACTIVE_THRESHOLD,
             min_duration=0.0,
             merge_gap=0.0,
         )
-        for seg in out_final.segments:
-            s = session.base_offset_ms + int(round(float(seg.start) * 1000))
-            e = session.base_offset_ms + int(round(float(seg.end) * 1000))
-            if e > s:
-                raw_tuples.append((s, e, int(seg.speaker)))
+        probs = _to_probs_2d(getattr(out, "speaker_probs", None))
+        batch = self._probs_to_batch(session, probs, verifier, sent_hi)
+        if batch is not None:
+            out_batches.append(batch)
 
-        embs = self._extract_embeddings(session.state)
-        return EngineFeedResult(segments=mark_segment_overlaps(raw_tuples), embeddings=embs)
+        frames_now = int(getattr(session.state, "frames_processed", session.frames_emitted))
+        if frames_now >= self.recycle_frames or len(session.seen_local_speakers) >= 8:
+            out_batches.extend(
+                self._drain_and_rotate(
+                    session,
+                    verifier,
+                    next_base_sample=None,
+                    preserve_tail_remainder=True,
+                )
+            )
+
+        return out_batches
+
+    def flush(self, session: _NemotronSession, verifier: VoiceVerifier) -> list[Batch]:
+        if session.base_sample is None or getattr(session.state, "finished", False):
+            return []
+        return self._drain_and_rotate(
+            session,
+            verifier,
+            next_base_sample=None,
+            preserve_tail_remainder=False,
+        )
 
     def unload(self) -> None:
         self._model = None
-        self._mx = None
+        self._loaded_embed_fn = None
+        self._embed_attempted = False
         clear_mlx_cache()
 
 
@@ -377,9 +578,9 @@ class MlxAudioDiarizerState:
     weight_dir: str
     model_id: str
     preset: str = DEFAULT_PRESET
+    ecapa_weight_dir: str | None = None
     backend: Any = None
     active_sessions: set[str] = field(default_factory=set)
-    registries: OrderedDict[str, GlobalSpeakerRegistry] = field(default_factory=OrderedDict)
 
     def __post_init__(self) -> None:
         if self.backend is None:
@@ -387,23 +588,16 @@ class MlxAudioDiarizerState:
                 weight_dir=self.weight_dir,
                 model_id=self.model_id,
                 preset=self.preset,
+                ecapa_weight_dir=self.ecapa_weight_dir,
             )
 
-    def get_or_create_registry(self, key: str, prefix: str) -> GlobalSpeakerRegistry:
-        existing = self.registries.get(key)
-        if existing is not None:
-            self.registries.move_to_end(key)
-            existing.reset_local_map()
-            return existing
-        reg = GlobalSpeakerRegistry(prefix=prefix)
-        self.registries[key] = reg
-        while len(self.registries) > 16:
-            self.registries.popitem(last=False)
-        return reg
+    def create_verifier(self, prefix: str) -> VoiceVerifier:
+        get_embed = getattr(self.backend, "get_embed_fn", None)
+        embed_fn = get_embed() if callable(get_embed) else None
+        return VoiceVerifier(prefix=prefix, embed_fn=embed_fn)
 
     def unload(self) -> None:
         self.backend.unload()
-        self.registries.clear()
 
     def health_payload(self) -> dict[str, Any]:
         loaded = bool(getattr(self.backend, "loaded", False))
@@ -424,6 +618,68 @@ def _default_load_audio_16k(audio_path: str) -> tuple[Any, int]:
     return np.asarray(samples, dtype=np.float32), 16000
 
 
+def _merge_activity_intervals(
+    raw_activity: Sequence[tuple[int, int, str]],
+) -> list[tuple[int, int, str]]:
+    if not raw_activity:
+        return []
+    by_run: dict[str, list[tuple[int, int]]] = {}
+    for lo, hi, run in raw_activity:
+        if hi <= lo:
+            continue
+        spans = by_run.setdefault(run, [])
+        spans.append((lo, hi))
+    merged: list[tuple[int, int, str]] = []
+    for run, spans in by_run.items():
+        spans.sort()
+        cur_lo, cur_hi = spans[0]
+        for s_lo, s_hi in spans[1:]:
+            if s_lo <= cur_hi:
+                cur_hi = max(cur_hi, s_hi)
+            else:
+                merged.append((cur_lo, cur_hi, run))
+                cur_lo, cur_hi = s_lo, s_hi
+        merged.append((cur_lo, cur_hi, run))
+    merged.sort(key=lambda item: (item[0], item[1], item[2]))
+    return merged
+
+
+def _build_legacy_segments_from_activity(
+    activity: Sequence[tuple[int, int, str]],
+    assignments: dict[str, str | None],
+    sample_rate: int,
+) -> list[dict[str, Any]]:
+    sr = max(1, sample_rate)
+    segments: list[dict[str, Any]] = []
+    for i, (lo1, hi1, run1) in enumerate(activity):
+        is_overlap = False
+        for j, (lo2, hi2, run2) in enumerate(activity):
+            if i == j or run1 == run2:
+                continue
+            if min(hi1, hi2) > max(lo1, lo2):
+                is_overlap = True
+                break
+        voice = assignments.get(run1)
+        try:
+            local_spk = int(run1.rsplit(":s", 1)[1])
+        except Exception:
+            local_spk = 0
+        segments.append(
+            {
+                "startMs": int(math.floor((lo1 * 1000) / sr)),
+                "endMs": int(math.ceil((hi1 * 1000) / sr)),
+                "loSample": lo1,
+                "hiSample": hi1,
+                "run": run1,
+                "localSpeaker": local_spk,
+                "speaker": voice or run1,
+                "voice": voice,
+                "overlap": is_overlap,
+            }
+        )
+    return segments
+
+
 def diarize_audio_file(
     state: MlxAudioDiarizerState,
     audio_path: str,
@@ -439,50 +695,43 @@ def diarize_audio_file(
 
     started = time.perf_counter()
     session = state.backend.create_session(sample_rate=sample_rate, weight_dir=weight_dir)
-    registry = GlobalSpeakerRegistry(prefix=prefix or "speaker")
-    tracker = DiarizationTurnTracker(min_switch_ms=450)
+    verifier = state.create_verifier(prefix or "speaker")
 
     chunk_size = max(1600, int(round(0.48 * sample_rate)))
-    raw_segments: list[dict[str, Any]] = []
-    remap_pairs: list[tuple[str, str]] = []
+    raw_activity: list[tuple[int, int, str]] = []
+    final_assignments: dict[str, str | None] = {}
 
-    def _collect(events: list[dict[str, Any]]) -> None:
-        for ev in events:
-            if ev["type"] == "speaker_merged":
-                remap_pairs.append((ev["fromSpeaker"], ev["intoSpeaker"]))
-            elif ev["type"] == "diar_segment":
-                raw_segments.append(
-                    {
-                        "startMs": ev["startMs"],
-                        "endMs": ev["endMs"],
-                        "localSpeaker": ev["localSpeaker"],
-                        "speaker": ev["globalSpeaker"],
-                        "overlap": ev["overlap"],
-                    }
-                )
+    def _collect(batches: Sequence[Batch]) -> None:
+        for batch in batches:
+            raw_activity.extend(batch.activity)
+            for run, voice in batch.assignments:
+                final_assignments[run] = voice
 
     for offset in range(0, total_samples, chunk_size):
         chunk = samples[offset : offset + chunk_size]
-        offset_ms = int(round((offset / float(sample_rate)) * 1000))
-        res = state.backend.feed_pcm(session, chunk, offset_ms)
-        _collect(process_engine_result(res, registry, tracker))
+        _collect(state.backend.feed_pcm(session, chunk, offset, verifier))
 
-    flush_res = state.backend.flush(session)
-    _collect(process_engine_result(flush_res, registry, tracker))
+    _collect(state.backend.flush(session, verifier))
 
-    for from_spk, into_spk in remap_pairs:
-        for seg in raw_segments:
-            if seg["speaker"] == from_spk:
-                seg["speaker"] = into_spk
+    merged_activity = _merge_activity_intervals(raw_activity)
+    # Refresh final verified voice assignments after flush
+    for _, _, run in merged_activity:
+        final_assignments[run] = verifier.assignment_for(run)
 
+    segments = _build_legacy_segments_from_activity(merged_activity, final_assignments, sample_rate)
     decode_ms = (time.perf_counter() - started) * 1000.0
-    speakers = sorted({seg["speaker"] for seg in raw_segments})
+    speakers = sorted({v for v in final_assignments.values() if v})
+
     payload = {
         "task": "diarization",
         "model": (model_id or state.model_id).strip(),
         "duration": round(duration_sec, 3),
+        "sampleRate": sample_rate,
+        "samples": total_samples,
         "speakers": speakers,
-        "segments": raw_segments,
+        "activity": [[lo, hi, run] for lo, hi, run in merged_activity],
+        "assignments": [[run, voice] for run, voice in sorted(final_assignments.items())],
+        "segments": segments,
     }
     return payload, decode_ms
 
@@ -496,6 +745,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--weight-dir", required=True)
     parser.add_argument("--model-id", required=True)
     parser.add_argument("--preset", default=DEFAULT_PRESET)
+    parser.add_argument("--ecapa-weight-dir", default=None)
     return parser
 
 
@@ -560,7 +810,6 @@ def create_app(state: MlxAudioDiarizerState) -> Any:
         session_id = qp.get("session_id") or qp.get("meeting_id") or f"sess-{id(websocket)}"
         sample_rate = int(qp.get("sampleRate", "16000"))
         prefix = (qp.get("prefix") or "speaker").strip() or "speaker"
-        min_switch_ms = int(qp.get("minSwitchMs", "450"))
         weight_dir = (qp.get("weight_dir") or "").strip() or None
         session_key = f"{session_id}:{id(websocket)}"
 
@@ -568,14 +817,17 @@ def create_app(state: MlxAudioDiarizerState) -> Any:
         try:
             session = await run_mlx(state.backend.create_session, sample_rate, weight_dir)
         except Exception as exc:
-            print(f"[mlx-audio-diarizer] init failed: {exc}\n{traceback.format_exc()}", file=sys.stderr, flush=True)
+            print(
+                f"[mlx-audio-diarizer] init failed: {exc}\n{traceback.format_exc()}",
+                file=sys.stderr,
+                flush=True,
+            )
             await websocket.send_json({"type": "error", "message": str(exc)})
             await websocket.close(code=1011, reason="diarization init failed")
             state.active_sessions.discard(session_key)
             return
 
-        registry = state.get_or_create_registry(f"{session_id}:{prefix}", prefix)
-        tracker = DiarizationTurnTracker(min_switch_ms=min_switch_ms)
+        verifier = state.create_verifier(prefix)
 
         try:
             while True:
@@ -588,16 +840,22 @@ def create_app(state: MlxAudioDiarizerState) -> Any:
                     decoded = decode_pcm_binary_frame(raw_bytes)
                     if decoded is None:
                         continue
-                    offset_ms, pcm_f32 = decoded
+                    start_sample, pcm_f32 = decoded
                     try:
-                        result = await run_mlx(state.backend.feed_pcm, session, pcm_f32, offset_ms)
+                        batches = await run_mlx(
+                            state.backend.feed_pcm, session, pcm_f32, start_sample, verifier
+                        )
                     except Exception as exc:
-                        print(f"[mlx-audio-diarizer] feed failed: {exc}\n{traceback.format_exc()}", file=sys.stderr, flush=True)
+                        print(
+                            f"[mlx-audio-diarizer] feed failed: {exc}\n{traceback.format_exc()}",
+                            file=sys.stderr,
+                            flush=True,
+                        )
                         await websocket.send_json({"type": "error", "message": str(exc)})
                         await websocket.close(code=1011, reason="diarization inference failed")
                         return
-                    for ev in process_engine_result(result, registry, tracker):
-                        await websocket.send_json(ev)
+                    for batch in batches:
+                        await websocket.send_json(batch.to_dict())
                     continue
 
                 raw_text = message.get("text")
@@ -609,17 +867,17 @@ def create_app(state: MlxAudioDiarizerState) -> Any:
                     action = ctrl.get("type")
                     if action == "flush":
                         try:
-                            result = await run_mlx(state.backend.flush, session)
+                            batches = await run_mlx(state.backend.flush, session, verifier)
                         except Exception as exc:
                             await websocket.send_json({"type": "error", "message": str(exc)})
                             await websocket.close(code=1011, reason="diarization flush failed")
                             return
-                        for ev in process_engine_result(result, registry, tracker):
-                            await websocket.send_json(ev)
+                        for batch in batches:
+                            await websocket.send_json(batch.to_dict())
                         await websocket.send_json({"type": "flushed"})
                     elif action == "reset":
                         session = await run_mlx(state.backend.create_session, sample_rate, weight_dir)
-                        registry.reset_local_map()
+                        verifier.reset()
                         await websocket.send_json({"type": "reset_ok"})
         except WebSocketDisconnect:
             pass
@@ -640,6 +898,7 @@ def main() -> None:
         weight_dir=args.weight_dir,
         model_id=args.model_id,
         preset=args.preset,
+        ecapa_weight_dir=args.ecapa_weight_dir,
     )
     uvicorn.run(create_app(state), host=args.host, port=args.port, log_level="info")
 

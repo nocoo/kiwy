@@ -1112,7 +1112,7 @@ describe('CLI runner and KiwyApp HTTP handlers (unit)', () => {
 					ws.onclose = () => resolve()
 					ws.onerror = () => reject(new Error('mock ws error'))
 				})
-				expect(mockWsEvents.some((e) => e.type === 'diar_segment')).toBe(true)
+				expect(mockWsEvents.some((e) => e.type === 'batch' && e.seq === 1)).toBe(true)
 				expect(mockWsEvents.some((e) => e.type === 'reset_ok')).toBe(true)
 				expect(mockWsEvents.some((e) => e.type === 'flushed')).toBe(true)
 			} finally {
@@ -1392,12 +1392,12 @@ describe('CLI runner and KiwyApp HTTP handlers (unit)', () => {
 							upstreamReceived.push(`bin:${(msg as Uint8Array).byteLength}`)
 							ws.send(
 								JSON.stringify({
-									type: 'diar_segment',
-									startMs: 0,
-									endMs: 500,
-									localSpeaker: 0,
-									globalSpeaker: 'speaker-1',
-									overlap: false,
+									type: 'batch',
+									seq: 1,
+									lo: 0,
+									hi: 320,
+									activity: [[0, 320, 'e0:s0']],
+									assignments: [['e0:s0', 'speaker-1']],
 								}),
 							)
 						}
@@ -1511,7 +1511,7 @@ describe('CLI runner and KiwyApp HTTP handlers (unit)', () => {
 				})
 
 				expect(upstreamReceived.some((x) => x.startsWith('bin:'))).toBe(true)
-				expect(wsEvents.some((e) => e.type === 'diar_segment')).toBe(true)
+				expect(wsEvents.some((e) => e.type === 'batch' && e.seq === 1)).toBe(true)
 				const flushedEv = wsEvents.find((e) => e.type === 'flushed')
 				expect(String(flushedEv?.leak ?? '')).not.toContain(proxySrv.app.paths.weightsDir)
 			} finally {
