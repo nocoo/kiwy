@@ -2,6 +2,18 @@
 
 All notable changes to Kiwy are documented in this file.
 
+## [0.3.0] - 2026-12-23
+
+### Added
+
+- **Continuous ECAPA Centroid Refresh & Anti-Pollution Slot Drift Splitting**: Added voiced-RMS filtering, founding anchor retention, hybrid `0.5 * mean + 0.5 * max_proto` scoring, exponential continuous centroid refresh past initial warmup, and automatic Nemotron slot sub-run splitting (`e{epoch}:s{slot}#v{sub}`) when a slot drifts to a different speaker mid-epoch, calibrated across real multi-speaker meetings (`cbc964a`).
+- **Packet-Size Invariant Silence-Aware Epoch Rotation**: Added silence-aware epoch recycling in the 40m–50m window with per-10ms-frame threshold checks and deterministic tail PCM re-feeding so epoch boundaries stay identical across arbitrary incoming packet sizes (`cbc964a`, `469b192`).
+
+### Fixed
+
+- Use macOS physical memory footprint metrics and cap MLX Whisper weight cache growth (`d60c655`).
+- Sync Python lint targets with `voice_verifier.py` and bump `base-ci` to `v2026.29` (`f205d7d`, `74facfd`).
+
 ## [0.2.0] - 2026-12-22
 
 ### Added
