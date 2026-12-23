@@ -28,7 +28,7 @@ import {
 } from '../../src/drivers/types.ts'
 import { resolveKiwyHome } from '../../src/home.ts'
 import {
-	parseMemoryPressureFreeBytes,
+	parseFootprintOutput,
 	parseSysctlSwapUsedBytes,
 	parseVmStatOutput,
 	readHostMemorySnapshot,
@@ -1003,17 +1003,35 @@ describe('Drivers, capability helpers, and host memory parsers', () => {
 		)
 	})
 
-	test('parses macOS vm_stat and sysctl swap usage cleanly', () => {
+	test('parses macOS vm_stat, footprint, and sysctl swap usage cleanly', () => {
 		const sampleVmStat = [
 			'Mach Virtual Memory Statistics: (page size of 16384 bytes)',
 			'Pages free:                               100000.',
 			'Pages active:                             200000.',
 			'Pages inactive:                            50000.',
 			'Pages speculative:                         10000.',
+			'Pages wired down:                          50000.',
 			'Pages purgeable:                            5000.',
+			'Pages occupied by compressor:              25000.',
 		].join('\n')
 		const parsed = parseVmStatOutput(sampleVmStat, 128 * 1024 ** 3)
-		expect(parsed.availableMemBytes).toBe(165000 * 16384)
+		expect(parsed.availableMemBytes).toBe(128 * 1024 ** 3 - 275000 * 16384)
+
+		const sampleFootprint = [
+			'======================================================================',
+			'python [16665]: 64-bit    Footprint: 22143312152 B (16384 bytes per page)',
+			'Auxiliary data:',
+			'    phys_footprint: 22143312152 B',
+			'    phys_footprint_peak: 22281871640 B',
+			'bun [72405]: 64-bit    Footprint: 19219464 B (16384 bytes per page)',
+			'Auxiliary data:',
+			'    phys_footprint: 28410888 B',
+			'    phys_footprint_peak: 73696216 B',
+		].join('\n')
+		const fp = parseFootprintOutput(sampleFootprint)
+		expect(fp.get(16665)).toBe(22143312152)
+		expect(fp.get(72405)).toBe(28410888)
+		expect(fp.size).toBe(2)
 
 		expect(
 			parseSysctlSwapUsedBytes('vm.swapusage: total = 2048.00M  used = 512.00M  free = 1536.00M'),
@@ -1036,14 +1054,9 @@ describe('Drivers, capability helpers, and host memory parsers', () => {
 		expect(
 			readHostMemorySnapshot('darwin', (cmd) => {
 				if (cmd === 'sysctl') throw new Error('sysctl failed')
-				if (cmd === 'memory_pressure') return 'System-wide memory free percentage: 45%'
 				return sampleVmStat
 			}).swapUsedBytes,
 		).toBe(0)
-		expect(
-			parseMemoryPressureFreeBytes('System-wide memory free percentage: 50%', 100 * 1024 ** 3),
-		).toBe(50 * 1024 ** 3)
-		expect(parseMemoryPressureFreeBytes('no match', 1024)).toBe(0)
 		expect(getKiwyVersion('/tmp')).toBe('0.0.0')
 	})
 })

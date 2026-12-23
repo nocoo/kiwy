@@ -5,6 +5,7 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import gc
 import os
+import sys
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -12,6 +13,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 AUTO_LANGUAGES = {"", "auto", "multi", "zh-en", "en-zh", "none"}
+DEFAULT_MLX_CACHE_LIMIT_BYTES = 512 * 1024 * 1024
 
 
 def normalize_whisper_language(language: str | None) -> str | None:
@@ -40,8 +42,29 @@ def extract_word_timings(raw_result: dict[str, Any]) -> list[dict[str, Any]]:
     return words
 
 
-def clear_mlx_cache() -> None:
-    gc.collect()
+def _resolve_cache_limit_bytes(limit_bytes: int | None = None) -> int:
+    if limit_bytes is not None:
+        return max(0, int(limit_bytes))
+    raw = os.environ.get("KIWY_MLX_CACHE_LIMIT_MB", "").strip()
+    if raw:
+        try:
+            return max(0, int(raw) * 1024 * 1024)
+        except ValueError:
+            pass
+    return DEFAULT_MLX_CACHE_LIMIT_BYTES
+
+
+def configure_mlx_cache_limit(limit_bytes: int | None = None) -> None:
+    try:
+        import mlx.core as mx  # type: ignore[import-not-found]
+
+        if hasattr(mx, "set_cache_limit"):
+            mx.set_cache_limit(_resolve_cache_limit_bytes(limit_bytes))
+    except Exception:
+        pass
+
+
+def clear_mlx_metal_cache() -> None:
     try:
         import mlx.core as mx  # type: ignore[import-not-found]
 
@@ -51,6 +74,11 @@ def clear_mlx_cache() -> None:
             mx.metal.clear_cache()
     except Exception:
         pass
+
+
+def clear_mlx_cache() -> None:
+    gc.collect()
+    clear_mlx_metal_cache()
 
 
 @dataclass
@@ -70,6 +98,11 @@ class WorkerState:
 
     def unload(self) -> None:
         self.loaded_models.clear()
+        transcribe_mod = sys.modules.get("mlx_whisper.transcribe")
+        holder = getattr(transcribe_mod, "ModelHolder", None) if transcribe_mod is not None else None
+        if holder is not None:
+            holder.model = None
+            holder.model_path = None
         clear_mlx_cache()
 
 
@@ -86,6 +119,7 @@ def transcribe_file(
 ) -> tuple[dict[str, Any], float]:
     fn = backend_fn
     if fn is None:
+        configure_mlx_cache_limit()
         import mlx_whisper  # type: ignore[import-not-found]
 
         fn = mlx_whisper.transcribe
@@ -104,9 +138,12 @@ def transcribe_file(
         kwargs["initial_prompt"] = prompt.strip()
 
     started = time.perf_counter()
-    raw = fn(audio_path, **kwargs)
-    decode_ms = (time.perf_counter() - started) * 1000.0
-    state.loaded_models.add(target_model)
+    try:
+        raw = fn(audio_path, **kwargs)
+        decode_ms = (time.perf_counter() - started) * 1000.0
+        state.loaded_models.add(target_model)
+    finally:
+        clear_mlx_metal_cache()
 
     words = extract_word_timings(raw) if word_timestamps else []
     segments = raw.get("segments", []) or []
@@ -195,6 +232,7 @@ def main() -> None:
     import uvicorn  # type: ignore[import-not-found]
 
     state = WorkerState(weight_dir=args.weight_dir, model_id=args.model_id)
+    configure_mlx_cache_limit()
     uvicorn.run(create_app(state), host=args.host, port=args.port, log_level="info")
 
 

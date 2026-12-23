@@ -208,8 +208,8 @@ export function ResourcesView({
 			<div className="grid grid-cols-1 gap-basalt-layout-lg xl:grid-cols-3">
 				<LayerCard className="flex flex-col">
 					<CardHeading
-						title="Kiwy Process RSS Distribution"
-						description="Live resident memory split across the control plane and active model workers."
+						title="Kiwy Memory Footprint Distribution"
+						description="Live physical footprint (incl. Metal GPU) split across control plane and active workers."
 					/>
 					<LayerCard.Body className="flex flex-1 flex-col justify-between gap-4">
 						{vm.rssSlices.length === 0 ? (
@@ -259,7 +259,7 @@ export function ResourcesView({
 										</div>
 									))}
 									<div className="flex items-center justify-between gap-2 border-t border-basalt-border/40 pt-2">
-										<dt className="text-basalt-muted-foreground">Total Kiwy RSS</dt>
+										<dt className="text-basalt-muted-foreground">Total Kiwy Footprint</dt>
 										<dd className="font-mono font-medium tabular-nums">
 											{vm.kiwyTotalRssFormatted}
 										</dd>
@@ -519,7 +519,7 @@ export function ResourcesView({
 			<LayerCard>
 				<CardHeading
 					title="Process & Model Runtime Resource Matrix"
-					description="Live RSS, CPU%, residency policy, loaded models, and peak budget headroom per process."
+					description="Live physical footprint (incl. Metal GPU), CPU%, residency policy, loaded models, and peak budget headroom per process."
 				/>
 				<LayerCard.Body className="p-0 overflow-x-auto">
 					<Table density="compact">

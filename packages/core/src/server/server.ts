@@ -485,7 +485,7 @@ export class KiwyApp {
 					totalMemBytes: mem.totalMemBytes,
 					availableMemBytes: mem.availableMemBytes,
 					swapUsedBytes: mem.swapUsedBytes,
-					workersVramBytes: this.runtimes.getTotalWorkersVramBytes(),
+					workersVramBytes: this.monitor.measureActiveWorkersMemoryBytes(),
 					disk: computeDiskBreakdown(this.paths),
 				}
 				return this.jsonResponse(payload)

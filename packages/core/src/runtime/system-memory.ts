@@ -17,14 +17,14 @@ export function parseVmStatOutput(output: string, totalMemBytes: number): HostMe
 		return m ? Number(m[1]) : 0
 	}
 
-	const freePages = readPages('Pages free')
-	const inactivePages = readPages('Pages inactive')
-	const speculativePages = readPages('Pages speculative')
-	const purgeablePages = readPages('Pages purgeable')
-	const availableMemBytes = Math.min(
+	const activePages = readPages('Pages active')
+	const wiredPages = readPages('Pages wired down')
+	const compressorPages = readPages('Pages occupied by compressor')
+	const usedMemBytes = Math.min(
 		totalMemBytes,
-		(freePages + inactivePages + speculativePages + purgeablePages) * pageSize,
+		(activePages + wiredPages + compressorPages) * pageSize,
 	)
+	const availableMemBytes = Math.max(0, totalMemBytes - usedMemBytes)
 
 	return {
 		totalMemBytes,
@@ -47,11 +47,27 @@ export function parseSysctlSwapUsedBytes(output: string): number {
 	return Math.round(value * (multipliers[unit] ?? 1))
 }
 
-export function parseMemoryPressureFreeBytes(output: string, totalMemBytes: number): number {
-	const match = /memory free percentage:\s*(\d+)%/i.exec(output)
-	if (!match) return 0
-	const pct = Math.min(100, Math.max(0, Number(match[1])))
-	return Math.round((totalMemBytes * pct) / 100)
+export function parseFootprintOutput(output: string): Map<number, number> {
+	const result = new Map<number, number>()
+	let currentPid: number | null = null
+	for (const line of output.split('\n')) {
+		const headerMatch = /\[(\d+)\]:\s+\d+-bit/i.exec(line)
+		if (headerMatch) {
+			const pid = Number(headerMatch[1])
+			currentPid = Number.isInteger(pid) && pid > 0 ? pid : null
+			continue
+		}
+		if (currentPid === null) continue
+		const fpMatch = /^\s*phys_footprint:\s+(\d+)\s*B\s*$/i.exec(line)
+		if (fpMatch) {
+			const bytes = Number(fpMatch[1])
+			if (Number.isFinite(bytes) && bytes > 0) {
+				result.set(currentPid, Math.round(bytes))
+			}
+			currentPid = null
+		}
+	}
+	return result
 }
 
 export function readHostMemorySnapshot(
@@ -63,14 +79,6 @@ export function readHostMemorySnapshot(
 	if (platform === 'darwin') {
 		try {
 			const snap = parseVmStatOutput(runCmd('vm_stat', []), total)
-			try {
-				const pressureFree = parseMemoryPressureFreeBytes(runCmd('memory_pressure', []), total)
-				if (pressureFree > snap.availableMemBytes) {
-					snap.availableMemBytes = pressureFree
-				}
-			} catch {
-				// Keep vm_stat fallback if memory_pressure is unavailable.
-			}
 			try {
 				snap.swapUsedBytes = parseSysctlSwapUsedBytes(runCmd('sysctl', ['vm.swapusage']))
 			} catch {
@@ -138,12 +146,32 @@ export function readProcessStats(
 	pids: readonly number[],
 	runCmd: (cmd: string, args: string[]) => string = (cmd, args) =>
 		execFileSync(cmd, args, { encoding: 'utf8', timeout: 1500 }),
+	platform: NodeJS.Platform = process.platform,
 ): Map<number, ProcessStat> {
 	const valid = [...new Set(pids.filter((pid) => Number.isInteger(pid) && pid > 0))]
 	if (valid.length === 0) return new Map()
 	try {
 		const output = runCmd('ps', ['-o', 'pid=,rss=,%cpu=,etime=', '-p', valid.join(',')])
-		return parsePsStatsOutput(output)
+		const stats = parsePsStatsOutput(output)
+		if (platform === 'darwin' && stats.size > 0) {
+			try {
+				// ps RSS omits Apple Silicon Metal/MLX IOAccelerator unified memory allocations.
+				const fpOutput = runCmd('footprint', [
+					'--noCategories',
+					'--format=bytes',
+					...valid.map(String),
+				])
+				for (const [pid, footprintBytes] of parseFootprintOutput(fpOutput)) {
+					const existing = stats.get(pid)
+					if (existing && footprintBytes > 0) {
+						existing.rssBytes = footprintBytes
+					}
+				}
+			} catch {
+				// Keep ps RSS when footprint is unavailable.
+			}
+		}
+		return stats
 	} catch {
 		return new Map()
 	}

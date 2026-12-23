@@ -41,6 +41,23 @@ export class ResourceMonitor {
 		this.minSampleIntervalMs = options.minSampleIntervalMs ?? 1500
 	}
 
+	measureActiveWorkersMemoryBytes(): number {
+		const activeRuntimes = this.runtimes
+			.listPublicRuntimes()
+			.filter((rt) => rt.status !== 'stopped')
+		if (activeRuntimes.length === 0) return 0
+		const pids = activeRuntimes
+			.map((rt) => rt.pid)
+			.filter((pid): pid is number => typeof pid === 'number' && pid > 0)
+		const statsByPid = pids.length > 0 ? this.getProcessStats(pids) : new Map<number, ProcessStat>()
+		let total = 0
+		for (const rt of activeRuntimes) {
+			const stat = rt.pid ? statsByPid.get(rt.pid) : undefined
+			total += stat && stat.rssBytes > 0 ? stat.rssBytes : rt.vramMb * 1024 * 1024
+		}
+		return total
+	}
+
 	sample(): SystemTelemetryResponse {
 		const nowMs = this.now()
 		const sampledAt = new Date(nowMs).toISOString()

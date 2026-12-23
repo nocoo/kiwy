@@ -46,9 +46,29 @@ describe('Process stats parsing and ResourceMonitor', () => {
 		expect(parsed.get(5678)?.uptimeSec).toBe(86401)
 
 		expect(readProcessStats([]).size).toBe(0)
-		expect(readProcessStats([1234], () => '1234 1024 3.5 00:30').get(1234)?.rssBytes).toBe(
+		expect(readProcessStats([1234], () => '1234 1024 3.5 00:30', 'linux').get(1234)?.rssBytes).toBe(
 			1024 * 1024,
 		)
+		expect(
+			readProcessStats(
+				[1234],
+				(cmd) =>
+					cmd === 'footprint'
+						? 'python [1234]: 64-bit Footprint: 9999 B\n    phys_footprint: 9999 B\n'
+						: '1234 1024 3.5 00:30',
+				'darwin',
+			).get(1234)?.rssBytes,
+		).toBe(9999)
+		expect(
+			readProcessStats(
+				[1234],
+				(cmd) => {
+					if (cmd === 'footprint') throw new Error('footprint unavailable')
+					return '1234 1024 3.5 00:30'
+				},
+				'darwin',
+			).get(1234)?.rssBytes,
+		).toBe(1024 * 1024)
 		expect(
 			readProcessStats([1234], () => {
 				throw new Error('ps unavailable')
@@ -123,6 +143,7 @@ describe('Process stats parsing and ResourceMonitor', () => {
 		const whisperRt = latest.runtimes.find((r) => r.runtimeId === targetRtId)
 		expect(whisperRt?.status).toBe('ready')
 		expect(whisperRt?.rssBytes).toBeGreaterThan(0)
+		expect(monitor.measureActiveWorkersMemoryBytes()).toBe(128 * 1024 ** 2)
 
 		// Exercise default ResourceMonitor options and live activeWorkloads tracking via stream lease
 		const firstModel = db.listModels()[0]
@@ -137,6 +158,7 @@ describe('Process stats parsing and ResourceMonitor', () => {
 		}
 
 		await runtimes.stopAll()
+		expect(monitor.measureActiveWorkersMemoryBytes()).toBe(0)
 		db.close()
 	})
 })

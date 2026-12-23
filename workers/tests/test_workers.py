@@ -54,20 +54,54 @@ class StandardizedWorkersTest(unittest.TestCase):
                 ],
             }
 
-        payload, decode_ms = mod.transcribe_file(
-            state,
-            "/tmp/fake.wav",
-            language="zh-CN",
-            prompt="Kiwy",
-            backend_fn=fake_transcribe,
+        fake_mx = SimpleNamespace(
+            limits=[],
+            clears=0,
         )
-        self.assertEqual(payload["text"], "你好 Kiwy")
-        self.assertEqual(len(payload["words"]), 1)
-        self.assertGreaterEqual(decode_ms, 0.0)
-        self.assertEqual(state.health_payload()["loadedModels"], ["whisper-large-v3-turbo"])
+        fake_mx.set_cache_limit = lambda val: fake_mx.limits.append(val)
+        fake_mx.clear_cache = lambda: setattr(fake_mx, "clears", fake_mx.clears + 1)
+        fake_mlx_pkg = ModuleType("mlx")
+        fake_mlx_core = ModuleType("mlx.core")
+        fake_mlx_core.set_cache_limit = fake_mx.set_cache_limit
+        fake_mlx_core.clear_cache = fake_mx.clear_cache
+        fake_mlx_pkg.core = fake_mlx_core
 
-        state.unload()
-        self.assertEqual(state.health_payload()["loadedModels"], [])
+        class FakeModelHolder:
+            model = object()
+            model_path = "/tmp/w"
+
+        fake_transcribe_mod = ModuleType("mlx_whisper.transcribe")
+        fake_transcribe_mod.ModelHolder = FakeModelHolder
+
+        with mock.patch.dict(
+            sys.modules,
+            {
+                "mlx": fake_mlx_pkg,
+                "mlx.core": fake_mlx_core,
+                "mlx_whisper.transcribe": fake_transcribe_mod,
+            },
+        ):
+            mod.configure_mlx_cache_limit()
+            self.assertEqual(fake_mx.limits, [mod.DEFAULT_MLX_CACHE_LIMIT_BYTES])
+
+            payload, decode_ms = mod.transcribe_file(
+                state,
+                "/tmp/fake.wav",
+                language="zh-CN",
+                prompt="Kiwy",
+                backend_fn=fake_transcribe,
+            )
+            self.assertEqual(payload["text"], "你好 Kiwy")
+            self.assertEqual(len(payload["words"]), 1)
+            self.assertGreaterEqual(decode_ms, 0.0)
+            self.assertEqual(state.health_payload()["loadedModels"], ["whisper-large-v3-turbo"])
+            self.assertEqual(fake_mx.clears, 1)
+
+            state.unload()
+            self.assertEqual(state.health_payload()["loadedModels"], [])
+            self.assertIsNone(FakeModelHolder.model)
+            self.assertIsNone(FakeModelHolder.model_path)
+            self.assertEqual(fake_mx.clears, 2)
 
     def test_mlx_audio_stt_cohere_and_qwen_contract(self) -> None:
         mod = load_worker_module("mlx-audio-stt")
