@@ -321,20 +321,21 @@ class NemotronStreamingBackend:
         probs_2d: list[list[float]],
         verifier: VoiceVerifier,
         sent_hi: int,
-    ) -> Batch | None:
+        *,
+        allow_mid_rotate: bool = False,
+    ) -> tuple[Batch | None, int | None]:
         delta_frames = len(probs_2d)
         if delta_frames == 0 or session.base_sample is None:
-            return None
+            return None, None
 
         hop = session.hop_samples
         batch_lo = session.base_sample + session.frames_emitted * hop
         raw_hi = batch_lo + delta_frames * hop
         batch_hi = min(raw_hi, sent_hi) if sent_hi > batch_lo else batch_lo
-        session.frames_emitted += delta_frames
-        session.last_emitted_hi = max(session.last_emitted_hi, batch_hi)
 
         if batch_hi <= batch_lo:
-            return None
+            session.frames_emitted += delta_frames
+            return None, None
 
         n_spk = len(probs_2d[0])
         active_runs_open: dict[int, int] = {}
@@ -343,6 +344,8 @@ class NemotronStreamingBackend:
         updated_assignments: dict[str, str | None] = {}
         min_req = verifier.min_excerpt_samples
         max_req = verifier.max_excerpt_samples
+        emitted_hi = batch_lo
+        rotate_at_sample: int | None = None
 
         def _run_id(spk: int) -> str:
             sub = session.subrun_by_slot.get(spk, 0)
@@ -367,6 +370,8 @@ class NemotronStreamingBackend:
             frame_hi = min(batch_hi, frame_lo + hop)
             if frame_hi <= frame_lo:
                 continue
+            session.frames_emitted += 1
+            emitted_hi = frame_hi
 
             active_spks: list[int] = []
             for spk in range(n_spk):
@@ -457,8 +462,27 @@ class NemotronStreamingBackend:
                                 verifier.next_milestone_after(rid, total_clean, voice is not None)
                             )
 
+            if allow_mid_rotate:
+                silence_hit = (
+                    self.soft_recycle_frames < self.recycle_frames
+                    and session.frames_emitted >= self.soft_recycle_frames
+                    and session.consecutive_silent_frames >= SILENCE_ROTATE_MIN_FRAMES
+                )
+                hard_hit = (
+                    session.frames_emitted >= self.recycle_frames
+                    or len(session.seen_local_speakers) >= 8
+                )
+                if silence_hit or hard_hit:
+                    rotate_at_sample = frame_hi
+                    break
+
+        if emitted_hi <= batch_lo:
+            return None, rotate_at_sample
+
+        session.last_emitted_hi = max(session.last_emitted_hi, emitted_hi)
+
         for spk in list(active_runs_open.keys()):
-            _flush_active(spk, batch_hi)
+            _flush_active(spk, emitted_hi)
 
         for rid in active_run_ids:
             voice = verifier.assignment_for(rid)
@@ -472,13 +496,30 @@ class NemotronStreamingBackend:
         assignments_tuple = tuple(sorted(updated_assignments.items(), key=lambda pair: pair[0]))
 
         session.batch_seq += 1
-        return Batch(
-            seq=session.batch_seq,
-            lo=batch_lo,
-            hi=batch_hi,
-            activity=tuple(activity_list),
-            assignments=assignments_tuple,
+        return (
+            Batch(
+                seq=session.batch_seq,
+                lo=batch_lo,
+                hi=emitted_hi,
+                activity=tuple(activity_list),
+                assignments=assignments_tuple,
+            ),
+            rotate_at_sample,
         )
+
+    def _reset_epoch_state(self, session: _NemotronSession, next_base_sample: int) -> None:
+        session.epoch += 1
+        session.state = self._model.init_streaming_state()
+        session.frames_emitted = 0
+        session.seen_local_speakers.clear()
+        session.subrun_by_slot.clear()
+        session.consecutive_silent_frames = 0
+        session.clean_spans_by_run.clear()
+        session.clean_samples_by_run.clear()
+        session.next_verify_milestone_by_run.clear()
+        session.base_sample = next_base_sample
+        session.last_emitted_hi = next_base_sample
+        session.expected_next_sample = next_base_sample
 
     def _drain_and_rotate(
         self,
@@ -501,7 +542,7 @@ class NemotronStreamingBackend:
                 merge_gap=0.0,
             )
             probs = _to_probs_2d(getattr(out_final, "speaker_probs", None))
-            batch = self._probs_to_batch(session, probs, verifier, sent_hi)
+            batch, _ = self._probs_to_batch(session, probs, verifier, sent_hi)
             if batch is not None:
                 out_batches.append(batch)
 
@@ -540,7 +581,7 @@ class NemotronStreamingBackend:
                 merge_gap=0.0,
             )
             rem_probs = _to_probs_2d(getattr(out_rem, "speaker_probs", None))
-            rem_batch = self._probs_to_batch(session, rem_probs, verifier, prev_sent_hi)
+            rem_batch, _ = self._probs_to_batch(session, rem_probs, verifier, prev_sent_hi)
             if rem_batch is not None:
                 out_batches.append(rem_batch)
         else:
@@ -589,62 +630,67 @@ class NemotronStreamingBackend:
             session.base_sample = start_sample
             session.last_emitted_hi = start_sample
 
-        cursor = 0
-        total_len = len(pcm_list)
         hop = session.hop_samples
-        while cursor < total_len:
-            frames_now = int(getattr(session.state, "frames_processed", session.frames_emitted))
-            remaining_frames = max(1, self.recycle_frames - frames_now)
-            base_now = session.base_sample if session.base_sample is not None else start_sample + cursor
-            expected_now = (
-                session.expected_next_sample
-                if session.expected_next_sample is not None
-                else start_sample + cursor
-            )
-            buffered = max(0, expected_now - (base_now + session.frames_emitted * hop))
-            until_rotate = max(hop, remaining_frames * hop - buffered)
-            step = min(total_len - cursor, INTERNAL_FEED_CHUNK_SAMPLES, until_rotate)
-
-            sub = pcm_list[cursor : cursor + step]
-            sub_start = start_sample + cursor
-            sub_hi = sub_start + len(sub)
-            session.expected_next_sample = sub_hi
-            session.pcm_ring.append(sub_start, sub)
-
-            out, session.state = self._model.feed(
-                sub,
-                session.state,
-                sample_rate=session.sample_rate,
-                final=False,
-                threshold=ACTIVE_THRESHOLD,
-                min_duration=0.0,
-                merge_gap=0.0,
-            )
-            probs = _to_probs_2d(getattr(out, "speaker_probs", None))
-            batch = self._probs_to_batch(session, probs, verifier, sub_hi)
-            if batch is not None:
-                out_batches.append(batch)
-
-            frames_after = int(getattr(session.state, "frames_processed", session.frames_emitted))
-            silence_ready = (
-                self.soft_recycle_frames < self.recycle_frames
-                and frames_after >= self.soft_recycle_frames
-                and session.consecutive_silent_frames >= SILENCE_ROTATE_MIN_FRAMES
-            )
-            if (
-                frames_after >= self.recycle_frames
-                or len(session.seen_local_speakers) >= 8
-                or silence_ready
-            ):
-                out_batches.extend(
-                    self._drain_and_rotate(
-                        session,
-                        verifier,
-                        next_base_sample=None,
-                        preserve_tail_remainder=True,
-                    )
+        pending_segments: list[tuple[int, list[float]]] = [(start_sample, pcm_list)]
+        while pending_segments:
+            seg_start, seg_pcm = pending_segments.pop(0)
+            cursor = 0
+            total_len = len(seg_pcm)
+            while cursor < total_len:
+                frames_now = int(getattr(session.state, "frames_processed", session.frames_emitted))
+                remaining_frames = max(1, self.recycle_frames - frames_now)
+                base_now = (
+                    session.base_sample if session.base_sample is not None else seg_start + cursor
                 )
-            cursor += step
+                expected_now = (
+                    session.expected_next_sample
+                    if session.expected_next_sample is not None
+                    else seg_start + cursor
+                )
+                buffered = max(0, expected_now - (base_now + session.frames_emitted * hop))
+                until_rotate = max(hop, remaining_frames * hop - buffered)
+                step = min(total_len - cursor, INTERNAL_FEED_CHUNK_SAMPLES, until_rotate)
+
+                sub = seg_pcm[cursor : cursor + step]
+                sub_start = seg_start + cursor
+                sub_hi = sub_start + len(sub)
+                session.expected_next_sample = sub_hi
+                if session.pcm_ring.end_sample <= sub_start:
+                    session.pcm_ring.append(sub_start, sub)
+                elif sub_hi > session.pcm_ring.end_sample:
+                    offset = session.pcm_ring.end_sample - sub_start
+                    session.pcm_ring.append(session.pcm_ring.end_sample, sub[offset:])
+
+                out, session.state = self._model.feed(
+                    sub,
+                    session.state,
+                    sample_rate=session.sample_rate,
+                    final=False,
+                    threshold=ACTIVE_THRESHOLD,
+                    min_duration=0.0,
+                    merge_gap=0.0,
+                )
+                probs = _to_probs_2d(getattr(out, "speaker_probs", None))
+                batch, rotate_at_sample = self._probs_to_batch(
+                    session, probs, verifier, sub_hi, allow_mid_rotate=True
+                )
+                if batch is not None:
+                    out_batches.append(batch)
+
+                cursor += step
+                if rotate_at_sample is not None:
+                    re_feed = (
+                        session.pcm_ring.slice_range(rotate_at_sample, sub_hi)
+                        if sub_hi > rotate_at_sample
+                        else []
+                    )
+                    self._reset_epoch_state(session, rotate_at_sample)
+                    tail_seg = seg_pcm[cursor:]
+                    if tail_seg:
+                        pending_segments.insert(0, (sub_hi, tail_seg))
+                    if re_feed:
+                        pending_segments.insert(0, (rotate_at_sample, re_feed))
+                    break
 
         return out_batches
 

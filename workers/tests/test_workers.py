@@ -1134,6 +1134,32 @@ class StandardizedWorkersTest(unittest.TestCase):
         e1_starts = [lo for b in sil_batches for lo, _, r in b.activity if r.startswith("e1:")]
         self.assertTrue(e1_starts and min(e1_starts) >= int(2.2 * 16_000))
 
+        # 9d. Reproduces P1 #6: Silence rotation MUST be packet-size invariant across 160, 7680, and full-buffer packets!
+        # 1.6s speech [0..25600], 0.6s silence [25600..35200], 1.3s speech [35200..56000]; soft=100, hard=500
+        inv_pcm = [0.9] * int(1.6 * 16_000) + [0.0] * int(0.6 * 16_000) + [0.9] * int(1.3 * 16_000)
+        e1_first_by_chunk: dict[int, int | None] = {}
+        for chunk_sz in (160, 7680, len(inv_pcm)):
+            be = mod.NemotronStreamingBackend(
+                weight_dir="/tmp/nemotron",
+                model_id="nemotron-3-diarization-8bit",
+                recycle_frames=500,
+                soft_recycle_frames=100,
+                loader_fn=lambda _w: FakeNemotronModel(),
+                embed_fn=fake_embed,
+            )
+            sess = be.create_session(16000)
+            ver = mod.VoiceVerifier(prefix="remote", embed_fn=fake_embed, min_excerpt_samples=8_000)
+            batches = []
+            for off in range(0, len(inv_pcm), chunk_sz):
+                batches.extend(be.feed_pcm(sess, inv_pcm[off : off + chunk_sz], off, ver))
+            batches.extend(be.flush(sess, ver))
+            e1_los = [lo for b in batches for lo, _, r in b.activity if r.startswith("e1:")]
+            e1_first_by_chunk[chunk_sz] = min(e1_los) if e1_los else None
+
+        self.assertIsNotNone(e1_first_by_chunk[160])
+        self.assertEqual(e1_first_by_chunk[7680], e1_first_by_chunk[160])
+        self.assertEqual(e1_first_by_chunk[len(inv_pcm)], e1_first_by_chunk[160])
+
     def test_mlx_fish_thinker_worker_contract(self) -> None:
         import base64
         import json
