@@ -1033,6 +1033,107 @@ class StandardizedWorkersTest(unittest.TestCase):
         self.assertEqual(fl_b3[0].lo, 1601)
         self.assertEqual(fl_b3[-1].hi, 3201)
 
+        # 9. Phase 3 TDD: continuous centroid refresh beyond 3s, anti-pollution slot split, and silence-aware rotation
+        # 9a. Continuous refresh: voice centroid keeps updating past max_excerpt_samples (not frozen at 3s)
+        refresh_calls = 0
+
+        def tracking_embed(audio, _sr):
+            nonlocal refresh_calls
+            refresh_calls += 1
+            mean = sum(audio) / max(1, len(audio))
+            if mean > 0.7:
+                return [1.0, 0.0, 0.0]
+            if mean > 0.35:
+                return [0.0, 1.0, 0.0]
+            return [0.0, 0.0, 1.0]
+
+        rf_be = mod.NemotronStreamingBackend(
+            weight_dir="/tmp/nemotron",
+            model_id="nemotron-3-diarization-8bit",
+            recycle_frames=1_000_000,
+            loader_fn=lambda _w: FakeNemotronModel(),
+            embed_fn=tracking_embed,
+        )
+        rf_sess = rf_be.create_session(16000)
+        rf_v = mod.VoiceVerifier(
+            prefix="remote",
+            embed_fn=tracking_embed,
+            min_excerpt_samples=8_000,
+            max_excerpt_samples=16_000,
+        )
+        # Feed 15s of continuous clean speech -> must trigger refresh past initial 1.0s max_excerpt
+        rf_be.feed_pcm(rf_sess, [0.9] * (15 * 16_000), 0, rf_v)
+        self.assertGreaterEqual(refresh_calls, 3)
+
+        # 9b. Anti-pollution slot drift split: slot s0 switches from Speaker A ([1,0,0]) to Speaker B ([0,1,0])
+        # Anchor of remote-1 must stay unpolluted AND worker must split slot s0 into a new sub-run for Speaker B
+        class SwitchingSlotModel:
+            config = SimpleNamespace(
+                output_subsampling_factor=1,
+                processor_config=SimpleNamespace(hop_length=160),
+            )
+
+            def init_streaming_state(self):
+                return SimpleNamespace(frames_processed=0, finished=False)
+
+            def feed(self, audio, state, **_kw):
+                n = len(audio) // 160
+                state.frames_processed += n
+                state.finished = bool(_kw.get("final", False))
+                return SimpleNamespace(
+                    speaker_probs=[[0.95, 0.02, 0.01, 0.01] for _ in range(n)]
+                ), state
+
+        drift_be = mod.NemotronStreamingBackend(
+            weight_dir="/tmp/nemotron",
+            model_id="nemotron-3-diarization-8bit",
+            recycle_frames=1_000_000,
+            loader_fn=lambda _w: SwitchingSlotModel(),
+            embed_fn=tracking_embed,
+        )
+        drift_sess = drift_be.create_session(16000)
+        drift_v = mod.VoiceVerifier(
+            prefix="remote",
+            embed_fn=tracking_embed,
+            min_excerpt_samples=8_000,
+            max_excerpt_samples=16_000,
+        )
+        # 5s Speaker A (0.9) then 12s Speaker B (0.5) inside the SAME Nemotron slot s0
+        drift_pcm = [0.9] * (5 * 16_000) + [0.5] * (12 * 16_000)
+        drift_batches = drift_be.feed_pcm(drift_sess, drift_pcm, 0, drift_v) + drift_be.flush(
+            drift_sess, drift_v
+        )
+        drift_runs = sorted({run for b in drift_batches for _, _, run in b.activity})
+        self.assertGreaterEqual(len(drift_runs), 2)
+        self.assertEqual(drift_v.assignment_for("e0:s0"), "remote-1")
+        sub_runs = [r for r in drift_runs if r != "e0:s0"]
+        self.assertTrue(any(drift_v.assignment_for(r) == "remote-2" for r in sub_runs))
+        # remote-1 anchor must NOT have been polluted by Speaker B's [0,1,0]
+        r1_anchor = drift_v._voices["remote-1"].prototypes[0]
+        self.assertGreater(r1_anchor[0], 0.95)
+
+        # 9c. Silence-aware epoch rotation in [soft_recycle_frames, recycle_frames] (packet-size invariant)
+        # Speech [0..1.5s], silence [1.5s..2.3s] (800ms >= 500ms!), speech [2.3s..3.5s]
+        # soft_recycle=100 (1.0s), hard_recycle=500 (5.0s) -> must rotate during [1.5s..2.3s] silence!
+        sil_pcm = [0.9] * int(1.5 * 16_000) + [0.0] * int(0.8 * 16_000) + [0.9] * int(1.2 * 16_000)
+        sil_be = mod.NemotronStreamingBackend(
+            weight_dir="/tmp/nemotron",
+            model_id="nemotron-3-diarization-8bit",
+            recycle_frames=500,
+            soft_recycle_frames=100,
+            loader_fn=lambda _w: FakeNemotronModel(),
+            embed_fn=fake_embed,
+        )
+        sil_sess = sil_be.create_session(16000)
+        sil_v = mod.VoiceVerifier(prefix="remote", embed_fn=fake_embed, min_excerpt_samples=8_000)
+        sil_batches = sil_be.feed_pcm(sil_sess, sil_pcm, 0, sil_v) + sil_be.flush(sil_sess, sil_v)
+        sil_runs = sorted({run for b in sil_batches for _, _, run in b.activity})
+        self.assertTrue(any(r.startswith("e0:") for r in sil_runs))
+        self.assertTrue(any(r.startswith("e1:") for r in sil_runs))
+        # Must have rotated during the silence gap (before 2.3s = 36800 samples), NOT during speech!
+        e1_starts = [lo for b in sil_batches for lo, _, r in b.activity if r.startswith("e1:")]
+        self.assertTrue(e1_starts and min(e1_starts) >= int(2.2 * 16_000))
+
     def test_mlx_fish_thinker_worker_contract(self) -> None:
         import base64
         import json

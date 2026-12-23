@@ -27,7 +27,10 @@ from voice_verifier import (  # noqa: E402
 )
 
 DEFAULT_PRESET = "very_low"
-DEFAULT_RECYCLE_FRAMES = 270_000  # 45 minutes at 10ms hop
+DEFAULT_SOFT_RECYCLE_FRAMES = 240_000  # 40 minutes at 10ms hop (prefer rotating on silence)
+DEFAULT_RECYCLE_FRAMES = 300_000  # 50 minutes hard upper bound at 10ms hop
+SILENCE_ROTATE_MIN_FRAMES = 40  # 400ms consecutive quiet frames (<480ms feed step) for silence-aware rotation
+SILENCE_PCM_RMS_MAX = 0.008
 DEFAULT_HOP_SAMPLES = 160  # 10ms at 16 kHz
 RING_BUFFER_MAX_SAMPLES = 16_000 * 60  # 60s logical PCM retention window per scored frame
 INTERNAL_FEED_CHUNK_SAMPLES = 7_680  # 480ms internal feed step for packet-size invariance
@@ -200,6 +203,8 @@ class _NemotronSession:
     frames_emitted: int = 0
     last_emitted_hi: int = 0
     seen_local_speakers: set[int] = field(default_factory=set)
+    subrun_by_slot: dict[int, int] = field(default_factory=dict)
+    consecutive_silent_frames: int = 0
     pcm_ring: _PcmRingBuffer = field(default_factory=_PcmRingBuffer)
     clean_spans_by_run: dict[str, list[tuple[int, int]]] = field(default_factory=dict)
     clean_samples_by_run: dict[str, int] = field(default_factory=dict)
@@ -229,6 +234,7 @@ class NemotronStreamingBackend:
         *,
         preset: str = DEFAULT_PRESET,
         recycle_frames: int = DEFAULT_RECYCLE_FRAMES,
+        soft_recycle_frames: int | None = None,
         ecapa_weight_dir: str | None = None,
         loader_fn: Any = None,
         embed_fn: EmbedFn | None = None,
@@ -238,6 +244,12 @@ class NemotronStreamingBackend:
         self.model_id = model_id
         self.preset = preset
         self.recycle_frames = max(1, int(recycle_frames))
+        if soft_recycle_frames is not None:
+            self.soft_recycle_frames = max(1, min(self.recycle_frames, int(soft_recycle_frames)))
+        elif self.recycle_frames == DEFAULT_RECYCLE_FRAMES:
+            self.soft_recycle_frames = DEFAULT_SOFT_RECYCLE_FRAMES
+        else:
+            self.soft_recycle_frames = self.recycle_frames
         self.ecapa_weight_dir = ecapa_weight_dir
         self._loader_fn = loader_fn
         self._explicit_embed_fn = embed_fn
@@ -333,7 +345,10 @@ class NemotronStreamingBackend:
         max_req = verifier.max_excerpt_samples
 
         def _run_id(spk: int) -> str:
-            return f"e{session.epoch}:s{spk}"
+            sub = session.subrun_by_slot.get(spk, 0)
+            if sub <= 0:
+                return f"e{session.epoch}:s{spk}"
+            return f"e{session.epoch}:s{spk}#v{sub}"
 
         def _flush_active(spk: int, end_sample: int) -> None:
             start_s = active_runs_open.pop(spk, None)
@@ -361,6 +376,19 @@ class NemotronStreamingBackend:
                         active_runs_open[spk] = frame_lo
                 elif spk in active_runs_open:
                     _flush_active(spk, frame_lo)
+
+            if len(active_spks) == 0:
+                frame_pcm = session.pcm_ring.slice_range(frame_lo, frame_hi)
+                if frame_pcm:
+                    rms = (sum(v * v for v in frame_pcm) / len(frame_pcm)) ** 0.5
+                    if rms <= SILENCE_PCM_RMS_MAX:
+                        session.consecutive_silent_frames += 1
+                    else:
+                        session.consecutive_silent_frames = 0
+                else:
+                    session.consecutive_silent_frames += 1
+            else:
+                session.consecutive_silent_frames = 0
 
             if len(active_spks) >= 2:
                 revoked = verifier.record_simultaneous(_run_id(s) for s in active_spks)
@@ -401,16 +429,33 @@ class NemotronStreamingBackend:
                         voice = verifier.observe_clean_excerpt(rid, excerpt, session.sample_rate)
                         if session.last_emitted_assignment.get(rid) != voice:
                             updated_assignments[rid] = voice
-                        if voice is not None:
-                            if total_clean >= max_req:
-                                session.next_verify_milestone_by_run[rid] = None
-                            else:
-                                session.next_verify_milestone_by_run[rid] = min(
-                                    max_req, total_clean + min_req
+                        if verifier.should_split_slot(rid):
+                            # Slot switched speakers mid-epoch: close old run cleanly and open a fresh sub-run
+                            if spk in active_runs_open:
+                                _flush_active(spk, frame_hi)
+                            session.subrun_by_slot[spk] = session.subrun_by_slot.get(spk, 0) + 1
+                            new_rid = _run_id(spk)
+                            session.clean_spans_by_run.pop(rid, None)
+                            session.clean_samples_by_run.pop(rid, None)
+                            session.next_verify_milestone_by_run[rid] = None
+                            # Immediately verify the triggering clean excerpt under the new sub-run
+                            new_voice = verifier.observe_clean_excerpt(
+                                new_rid, excerpt, session.sample_rate
+                            )
+                            updated_assignments[new_rid] = new_voice
+                            session.clean_spans_by_run[new_rid] = [(frame_lo, frame_hi)]
+                            session.clean_samples_by_run[new_rid] = len(excerpt)
+                            session.next_verify_milestone_by_run[new_rid] = (
+                                verifier.next_milestone_after(
+                                    new_rid, len(excerpt), new_voice is not None
                                 )
+                            )
+                            if spk in active_spks:
+                                active_runs_open[spk] = frame_hi
                         else:
-                            step_clean = max(hop, min_req // 3)
-                            session.next_verify_milestone_by_run[rid] = total_clean + step_clean
+                            session.next_verify_milestone_by_run[rid] = (
+                                verifier.next_milestone_after(rid, total_clean, voice is not None)
+                            )
 
         for spk in list(active_runs_open.keys()):
             _flush_active(spk, batch_hi)
@@ -470,6 +515,8 @@ class NemotronStreamingBackend:
         session.state = self._model.init_streaming_state()
         session.frames_emitted = 0
         session.seen_local_speakers.clear()
+        session.subrun_by_slot.clear()
+        session.consecutive_silent_frames = 0
         session.clean_spans_by_run.clear()
         session.clean_samples_by_run.clear()
         session.next_verify_milestone_by_run.clear()
@@ -579,7 +626,16 @@ class NemotronStreamingBackend:
                 out_batches.append(batch)
 
             frames_after = int(getattr(session.state, "frames_processed", session.frames_emitted))
-            if frames_after >= self.recycle_frames or len(session.seen_local_speakers) >= 8:
+            silence_ready = (
+                self.soft_recycle_frames < self.recycle_frames
+                and frames_after >= self.soft_recycle_frames
+                and session.consecutive_silent_frames >= SILENCE_ROTATE_MIN_FRAMES
+            )
+            if (
+                frames_after >= self.recycle_frames
+                or len(session.seen_local_speakers) >= 8
+                or silence_ready
+            ):
                 out_batches.extend(
                     self._drain_and_rotate(
                         session,

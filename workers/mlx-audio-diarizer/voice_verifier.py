@@ -8,11 +8,16 @@ from typing import Callable, Iterable, Optional, Sequence
 
 DEFAULT_ECAPA_SAMPLE_RATE = 16000
 DEFAULT_MIN_EXCERPT_SAMPLES = 24_000  # 1.5s at 16 kHz
-DEFAULT_MAX_EXCERPT_SAMPLES = 48_000  # 3.0s at 16 kHz
-DEFAULT_SIM_THRESHOLD = 0.62
+DEFAULT_MAX_EXCERPT_SAMPLES = 64_000  # 4.0s at 16 kHz
+DEFAULT_SIM_THRESHOLD = 0.48
 DEFAULT_MARGIN_THRESHOLD = 0.08
-DEFAULT_NEW_VOICE_MAX_SIM = 0.56
+DEFAULT_NEW_VOICE_MAX_SIM = 0.34
+DEFAULT_SLOT_DRIFT_THRESHOLD = 0.30
+DEFAULT_VOICED_RMS_THRESHOLD = 0.010
+DEFAULT_VOICED_FRAME_SAMPLES = 320  # 20ms at 16 kHz
 DEFAULT_MAX_PROTOTYPES = 4
+DEFAULT_MAX_CONTRIBUTIONS_PER_RUN = 8
+DEFAULT_MAX_TOTAL_CONTRIBUTIONS = 40
 
 EmbedFn = Callable[[Sequence[float], int], Optional[Sequence[float]]]
 
@@ -34,6 +39,28 @@ def _l2_normalize(vec: Sequence[float]) -> list[float] | None:
 
 def _dot(a: list[float], b: list[float]) -> float:
     return sum(x * y for x, y in zip(a, b))
+
+
+def _filter_voiced_excerpt(
+    audio_f32: Sequence[float],
+    min_samples: int,
+    rms_threshold: float = DEFAULT_VOICED_RMS_THRESHOLD,
+    frame_samples: int = DEFAULT_VOICED_FRAME_SAMPLES,
+) -> Sequence[float]:
+    n = len(audio_f32)
+    if n < frame_samples:
+        return audio_f32
+    voiced: list[float] = []
+    for off in range(0, n - frame_samples + 1, frame_samples):
+        sq = 0.0
+        for i in range(off, off + frame_samples):
+            v = float(audio_f32[i])
+            sq += v * v
+        if math.sqrt(sq / frame_samples) >= rms_threshold:
+            voiced.extend(audio_f32[off : off + frame_samples])
+    if len(voiced) >= min_samples:
+        return voiced
+    return audio_f32
 
 
 def _resolve_local_ecapa_checkpoint(ecapa_weight_dir: str | None = None) -> Path | None:
@@ -98,6 +125,7 @@ class _VoiceCentroid:
     voice_id: str
     order: int
     prototypes: list[list[float]] = field(default_factory=list)
+    mean_centroid: list[float] | None = None
     contributions: list[tuple[str, list[float]]] = field(default_factory=list)
     excerpt_count: int = 0
 
@@ -123,6 +151,7 @@ class VoiceVerifier:
         sim_threshold: float = DEFAULT_SIM_THRESHOLD,
         margin_threshold: float = DEFAULT_MARGIN_THRESHOLD,
         new_voice_max_sim: float = DEFAULT_NEW_VOICE_MAX_SIM,
+        slot_drift_threshold: float = DEFAULT_SLOT_DRIFT_THRESHOLD,
         min_excerpt_samples: int = DEFAULT_MIN_EXCERPT_SAMPLES,
         max_excerpt_samples: int = DEFAULT_MAX_EXCERPT_SAMPLES,
         max_prototypes: int = DEFAULT_MAX_PROTOTYPES,
@@ -132,6 +161,7 @@ class VoiceVerifier:
         self.sim_threshold = sim_threshold
         self.margin_threshold = margin_threshold
         self.new_voice_max_sim = min(new_voice_max_sim, sim_threshold)
+        self.slot_drift_threshold = min(slot_drift_threshold, self.new_voice_max_sim)
         self.min_excerpt_samples = max(1600, int(min_excerpt_samples))
         self.max_excerpt_samples = max(self.min_excerpt_samples, int(max_excerpt_samples))
         self.max_prototypes = max(1, int(max_prototypes))
@@ -141,6 +171,9 @@ class VoiceVerifier:
         self._run_to_voice: dict[str, str | None] = {}
         self._cannot_link: dict[str, set[str]] = {}
         self._quarantined_runs: set[str] = set()
+        self._drift_strikes: dict[str, int] = {}
+        self._drifted_runs: set[str] = set()
+        self._refresh_steps: dict[str, int] = {}
 
     @property
     def has_verifier(self) -> bool:
@@ -152,24 +185,61 @@ class VoiceVerifier:
         self._run_to_voice.clear()
         self._cannot_link.clear()
         self._quarantined_runs.clear()
+        self._drift_strikes.clear()
+        self._drifted_runs.clear()
+        self._refresh_steps.clear()
+
+    def should_split_slot(self, run: str) -> bool:
+        return run in self._drifted_runs
+
+    def next_milestone_after(
+        self, run: str, total_clean_samples: int, assigned: bool
+    ) -> int | None:
+        if run in self._drifted_runs:
+            return None
+        if self._drift_strikes.get(run, 0) > 0:
+            # Verify suspected slot switch on an independent clean window
+            return total_clean_samples + self.max_excerpt_samples
+        if not assigned:
+            if total_clean_samples < 4 * self.max_excerpt_samples:
+                step = max(160, self.min_excerpt_samples // 3)
+            else:
+                step = self.max_excerpt_samples
+            return total_clean_samples + step
+        if total_clean_samples < self.max_excerpt_samples:
+            return min(self.max_excerpt_samples, total_clean_samples + self.min_excerpt_samples)
+        step_idx = self._refresh_steps.get(run, 0)
+        self._refresh_steps[run] = step_idx + 1
+        # Exponentially spaced periodic refreshes capped at 15x max_excerpt (60s clean speech)
+        mult = min(15, 2 ** min(step_idx + 1, 4))
+        return total_clean_samples + mult * self.max_excerpt_samples
 
     def _rebuild_prototypes(self, rec: _VoiceCentroid) -> None:
         rec.prototypes = []
+        rec.mean_centroid = None
         rec.excerpt_count = 0
-        for _, emb in rec.contributions:
-            if not rec.prototypes:
+        if not rec.contributions:
+            return
+        dim = len(rec.contributions[0][1])
+        acc = [0.0] * dim
+        for idx, (_, emb) in enumerate(rec.contributions):
+            for d in range(dim):
+                acc[d] += emb[d]
+            if idx == 0:
+                # Keep the founding clean anchor prototype fixed at index 0 to prevent slow drift
                 rec.prototypes.append(list(emb))
             else:
                 sims = [_dot(emb, p) for p in rec.prototypes]
                 best_idx = max(range(len(sims)), key=lambda i: sims[i])
-                if sims[best_idx] < 0.92 and len(rec.prototypes) < self.max_prototypes:
+                if sims[best_idx] < 0.88 and len(rec.prototypes) < self.max_prototypes:
                     rec.prototypes.append(list(emb))
-                else:
+                elif best_idx > 0:
                     blended = [0.85 * p + 0.15 * e for p, e in zip(rec.prototypes[best_idx], emb)]
                     normed = _l2_normalize(blended)
                     if normed is not None:
                         rec.prototypes[best_idx] = normed
             rec.excerpt_count += 1
+        rec.mean_centroid = _l2_normalize(acc)
 
     def _quarantine_run_from_voice(self, run: str, voice_id: str) -> None:
         self._quarantined_runs.add(run)
@@ -225,15 +295,21 @@ class VoiceVerifier:
         return blocked
 
     def _score_voice(self, emb: list[float], rec: _VoiceCentroid) -> float:
-        return max(_dot(emb, proto) for proto in rec.prototypes)
+        proto_max = max(_dot(emb, proto) for proto in rec.prototypes)
+        if rec.mean_centroid is not None and len(rec.contributions) >= 2:
+            return 0.5 * _dot(emb, rec.mean_centroid) + 0.5 * proto_max
+        return proto_max
 
     def _record_contribution(self, rec: _VoiceCentroid, run: str, emb: list[float]) -> None:
         if run in self._quarantined_runs:
             return
+        per_run = sum(1 for r, _ in rec.contributions if r == run)
+        if per_run >= DEFAULT_MAX_CONTRIBUTIONS_PER_RUN:
+            return
         rec.contributions.append((run, list(emb)))
-        # Cap total stored contributions per voice while keeping deterministic replay
-        if len(rec.contributions) > 32:
-            rec.contributions = rec.contributions[-32:]
+        # Keep founding anchor at index 0 while capping total stored contributions deterministically
+        if len(rec.contributions) > DEFAULT_MAX_TOTAL_CONTRIBUTIONS:
+            rec.contributions = [rec.contributions[0]] + rec.contributions[-(DEFAULT_MAX_TOTAL_CONTRIBUTIONS - 1) :]
         self._rebuild_prototypes(rec)
 
     def observe_clean_excerpt(
@@ -251,10 +327,11 @@ class VoiceVerifier:
             self._run_to_voice.setdefault(run, None)
             return self._run_to_voice.get(run)
 
+        voiced = _filter_voiced_excerpt(audio_f32, self.min_excerpt_samples)
         excerpt = (
-            audio_f32[-self.max_excerpt_samples :]
-            if len(audio_f32) > self.max_excerpt_samples
-            else audio_f32
+            voiced[-self.max_excerpt_samples :]
+            if len(voiced) > self.max_excerpt_samples
+            else voiced
         )
         raw_emb = self._embed_fn(excerpt, sample_rate)
         if raw_emb is None:
@@ -281,8 +358,19 @@ class VoiceVerifier:
                     ),
                     default=-1.0,
                 )
-                if own_sim >= self.sim_threshold and own_sim - other_max >= self.margin_threshold:
+                if own_sim >= self.sim_threshold and (
+                    other_max < 0.0 or own_sim - other_max >= self.margin_threshold
+                ):
+                    self._drift_strikes.pop(run, None)
                     self._record_contribution(own_rec, run, emb)
+                elif own_sim < self.slot_drift_threshold:
+                    # Pause centroid learning on sharp similarity drop; confirm on an independent window before splitting slot
+                    strikes = self._drift_strikes.get(run, 0) + 1
+                    self._drift_strikes[run] = strikes
+                    if strikes >= 2:
+                        self._drifted_runs.add(run)
+                else:
+                    self._drift_strikes.pop(run, None)
                 return existing_voice
 
         allowed_scores: list[tuple[float, _VoiceCentroid]] = []
@@ -336,6 +424,7 @@ class VoiceVerifier:
                 voice_id=voice_id,
                 order=order,
                 prototypes=[list(emb)],
+                mean_centroid=list(emb),
                 contributions=[(run, list(emb))],
                 excerpt_count=1,
             )
