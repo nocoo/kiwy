@@ -1,7 +1,6 @@
 import type { PublicJobRecord, PublicModel, PublicVoiceProfile } from '@kiwy/shared'
 import { Badge } from '@nocoo/basalt/components/badge'
 import { Button } from '@nocoo/basalt/components/button'
-import { Empty } from '@nocoo/basalt/components/empty'
 import { Label } from '@nocoo/basalt/components/label'
 import { LayerCard } from '@nocoo/basalt/components/layer-card'
 import { Progress } from '@nocoo/basalt/components/progress'
@@ -91,7 +90,7 @@ export function JobsView({
 				/>
 				<LayerCard.Body className="space-y-4">
 					<div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-						<div className="flex flex-col gap-1.5">
+						<div className="flex flex-col gap-2">
 							<Label>TTS Model</Label>
 							<Select value={jobModel} onValueChange={setJobModel}>
 								<SelectTrigger>
@@ -107,7 +106,7 @@ export function JobsView({
 								</SelectContent>
 							</Select>
 						</div>
-						<div className="flex flex-col gap-1.5">
+						<div className="flex flex-col gap-2">
 							<Label>Reference Voice</Label>
 							<Select value={jobVoice} onValueChange={setJobVoice}>
 								<SelectTrigger>
@@ -122,7 +121,7 @@ export function JobsView({
 								</SelectContent>
 							</Select>
 						</div>
-						<div className="flex flex-col gap-1.5">
+						<div className="flex flex-col gap-2">
 							<Label>Local STT Self-Verification</Label>
 							<Select value={verifyStt} onValueChange={setVerifyStt}>
 								<SelectTrigger>
@@ -155,20 +154,16 @@ export function JobsView({
 					title="Async Job Queue"
 					description="Segment progress, artifacts, and resumable checkpoints."
 				/>
-				<LayerCard.Body className="space-y-2">
-					{jobs.length === 0 ? (
-						<Empty
-							size="sm"
-							title="No jobs yet"
-							description="Submitted longform jobs appear here."
-						/>
-					) : (
-						jobs.map((job) => {
+				{jobs.length === 0 ? (
+					<LayerCard.Empty title="No jobs yet" description="Submitted longform jobs appear here." />
+				) : (
+					<LayerCard.Body className="space-y-2">
+						{jobs.map((job) => {
 							const pct = computeJobProgressPercent(job)
 							return (
 								<div
 									key={job.id}
-									className="flex flex-col gap-2 rounded-basalt-md border border-basalt-border/60 bg-basalt-background/40 px-3 py-2.5 text-basalt-sm"
+									className="flex flex-col gap-2 rounded-basalt-md border border-basalt-border/60 bg-basalt-background/40 p-3 text-basalt-sm"
 									data-testid={`job-row-${job.id}`}
 								>
 									<div className="flex flex-wrap items-center justify-between gap-2">
@@ -227,9 +222,9 @@ export function JobsView({
 									<Progress value={pct} />
 								</div>
 							)
-						})
-					)}
-				</LayerCard.Body>
+						})}
+					</LayerCard.Body>
+				)}
 			</LayerCard>
 		</>
 	)

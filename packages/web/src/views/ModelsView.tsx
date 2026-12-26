@@ -17,7 +17,6 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from '@nocoo/basalt/components/dialog'
-import { Empty } from '@nocoo/basalt/components/empty'
 import { Input } from '@nocoo/basalt/components/input'
 import { LayerCard } from '@nocoo/basalt/components/layer-card'
 import { SegmentControl } from '@nocoo/basalt/components/segment-control'
@@ -251,11 +250,14 @@ export function ModelsView({
 				}
 			/>
 
-			<LayerCard>
-				<LayerCard.Body className="p-0">
-					{visibleModels.length === 0 ? (
-						<Empty title="No models match" description="Adjust the search text or filters." />
-					) : (
+			<LayerCard padding="none">
+				{visibleModels.length === 0 ? (
+					<LayerCard.Empty
+						title="No models match"
+						description="Adjust the search text or filters."
+					/>
+				) : (
+					<div data-basalt-table-container="" data-edge="attached" className="overflow-x-auto">
 						<Table density="compact">
 							<TableHeader>
 								<TableRow>
@@ -304,26 +306,21 @@ export function ModelsView({
 												<TaskTag task={model.task} />
 											</TableCell>
 											<TableCell className="align-middle">
-												<div className="flex min-w-0 flex-col gap-1.5">
-													<div className="flex flex-wrap items-center gap-1.5">
+												<div className="flex min-w-0 flex-col gap-2">
+													<div className="flex flex-wrap items-center gap-2">
 														<span className="font-medium">{model.displayName}</span>
 													</div>
-													<div className="flex flex-wrap items-center gap-1.5 text-basalt-xs text-basalt-muted-foreground">
+													<div className="flex flex-wrap items-center gap-2 whitespace-nowrap text-basalt-xs text-basalt-muted-foreground">
 														<span className="font-mono">{model.id}</span>
 														{model.aliases.map((a) => (
-															<Badge
-																key={a}
-																tone="info"
-																variant="outline"
-																className="whitespace-nowrap"
-															>
+															<Badge key={a} tone="info" variant="outline">
 																{a}
 															</Badge>
 														))}
 													</div>
-													<div className="flex flex-wrap gap-1">
+													<div className="flex flex-wrap gap-1 whitespace-nowrap">
 														{summarizeCapabilities(model).map((cap) => (
-															<Badge key={cap.label} tone={cap.tone} className="whitespace-nowrap">
+															<Badge key={cap.label} tone={cap.tone}>
 																{cap.label}
 															</Badge>
 														))}
@@ -331,7 +328,7 @@ export function ModelsView({
 												</div>
 											</TableCell>
 											<TableCell className="align-middle">
-												<div className="flex flex-col gap-0.5 whitespace-nowrap text-basalt-xs">
+												<div className="flex flex-col gap-1 whitespace-nowrap text-basalt-xs">
 													<span className="font-mono text-basalt-sm font-medium tabular-nums">
 														{formatBytes(model.sizeBytes)}
 													</span>
@@ -366,7 +363,7 @@ export function ModelsView({
 												</div>
 											</TableCell>
 											<TableCell textAlign="end" className="align-middle">
-												<div className="flex items-center justify-end gap-0.5">
+												<div className="flex items-center justify-end gap-1">
 													<IconAction
 														label={isRunning ? `Stop ${model.id}` : `Start ${model.id}`}
 														loading={
@@ -426,11 +423,11 @@ export function ModelsView({
 								})}
 							</TableBody>
 						</Table>
-					)}
-				</LayerCard.Body>
+					</div>
+				)}
 			</LayerCard>
 
-			<div className="grid grid-cols-1 gap-basalt-layout-lg xl:grid-cols-2">
+			<div className="grid grid-cols-1 gap-basalt-layout xl:grid-cols-2">
 				<LayerCard>
 					<CardHeading
 						title="Logical Aliases"
@@ -510,8 +507,8 @@ export function ModelsView({
 								key={rt.id}
 								className="flex items-center justify-between gap-3 rounded-basalt-md border border-basalt-border/60 bg-basalt-background/40 px-3 py-2"
 							>
-								<div className="min-w-0 space-y-0.5">
-									<div className="flex items-center gap-2">
+								<div className="min-w-0 space-y-1">
+									<div className="flex items-center gap-2 whitespace-nowrap">
 										<span className="truncate text-basalt-sm font-medium">{rt.displayName}</span>
 										<RuntimeStatusBadge status={rt.status} />
 									</div>
@@ -541,7 +538,7 @@ export function ModelsView({
 					if (!open) setUpgradeTarget(null)
 				}}
 			>
-				<DialogContent className="w-[min(92vw,48rem)] sm:max-w-3xl">
+				<DialogContent size="xl">
 					<DialogHeader>
 						<DialogTitle>Upgrade {upgradeTarget?.displayName ?? ''}</DialogTitle>
 						<DialogDescription>

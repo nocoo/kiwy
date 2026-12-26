@@ -13,14 +13,18 @@ export function CardHeading({
 	divided?: boolean
 }) {
 	return (
-		<LayerCard.Header divided={divided} className="flex-nowrap justify-between gap-basalt-space-lg">
-			<div className="min-w-0 space-y-0.5">
+		<LayerCard.Header divided={divided}>
+			<div className="min-w-0 space-y-1">
 				<LayerCard.Title>{title}</LayerCard.Title>
 				{description ? (
 					<LayerCard.Description className="font-normal">{description}</LayerCard.Description>
 				) : null}
 			</div>
-			{actions ? <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div> : null}
+			{actions ? (
+				<div className="flex shrink-0 flex-wrap items-center gap-2 whitespace-nowrap">
+					{actions}
+				</div>
+			) : null}
 		</LayerCard.Header>
 	)
 }

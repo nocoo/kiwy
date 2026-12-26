@@ -74,7 +74,7 @@ export function VoicesView({
 				/>
 				<LayerCard.Body className="space-y-4">
 					<div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-						<div className="flex flex-col gap-1.5">
+						<div className="flex flex-col gap-2">
 							<Label>Voice ID</Label>
 							<Input
 								value={id}
@@ -82,7 +82,7 @@ export function VoicesView({
 								placeholder="e.g. podcast-host-2"
 							/>
 						</div>
-						<div className="flex flex-col gap-1.5">
+						<div className="flex flex-col gap-2">
 							<Label>Display Name</Label>
 							<Input
 								value={displayName}
@@ -90,7 +90,7 @@ export function VoicesView({
 								placeholder="e.g. Podcast Host 2"
 							/>
 						</div>
-						<div className="flex flex-col gap-1.5">
+						<div className="flex flex-col gap-2">
 							<Label>WAV Reference File</Label>
 							<Input
 								type="file"
@@ -100,7 +100,7 @@ export function VoicesView({
 							/>
 						</div>
 					</div>
-					<div className="flex flex-col gap-1.5">
+					<div className="flex flex-col gap-2">
 						<Label>Reference Transcript (optional — can be auto-drafted by local STT)</Label>
 						<Textarea
 							rows={2}
@@ -122,7 +122,7 @@ export function VoicesView({
 				</LayerCard.Body>
 			</LayerCard>
 
-			<div className="grid grid-cols-1 gap-basalt-layout-lg md:grid-cols-2">
+			<div className="grid grid-cols-1 gap-basalt-layout md:grid-cols-2">
 				{voices.map((voice) => {
 					const textValue = drafts[voice.id] ?? voice.referenceText
 					return (

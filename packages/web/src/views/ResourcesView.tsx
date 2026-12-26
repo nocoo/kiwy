@@ -8,7 +8,6 @@ import {
 	GRID_PROPS,
 	RESPONSIVE_CONTAINER_PROPS,
 } from '@nocoo/basalt/components/chart'
-import { Empty } from '@nocoo/basalt/components/empty'
 import { LayerCard } from '@nocoo/basalt/components/layer-card'
 import { Progress } from '@nocoo/basalt/components/progress'
 import { StatCard, StatGrid } from '@nocoo/basalt/components/stat-card'
@@ -154,7 +153,7 @@ export function ResourcesView({
 				title="Local Resources & Telemetry"
 				description="Live process footprint for the Kiwy control plane, loaded model workers, active workloads, and unified memory time-series."
 				actions={
-					<div className="flex items-center gap-2">
+					<div className="flex items-center gap-2 whitespace-nowrap">
 						<Badge tone={livePolling ? 'success' : 'neutral'} dot>
 							{livePolling ? `Live · ${vm.sampledAtLabel}` : 'Paused'}
 						</Badge>
@@ -176,7 +175,7 @@ export function ResourcesView({
 					value={vm.controlPlaneRssFormatted}
 					subtitle={`Heap ${vm.controlPlaneHeapFormatted} · CPU ${vm.controlPlaneCpuFormatted} · PID ${vm.controlPlanePid || '—'}`}
 					icon={<Server className="size-4" />}
-					iconColor="text-basalt-primary"
+					iconColor="text-basalt-link"
 					loading={!telemetry}
 				/>
 				<StatCard
@@ -205,69 +204,61 @@ export function ResourcesView({
 				/>
 			</StatGrid>
 
-			<div className="grid grid-cols-1 gap-basalt-layout-lg xl:grid-cols-3">
+			<div className="grid grid-cols-1 gap-basalt-layout xl:grid-cols-3">
 				<LayerCard className="flex flex-col">
 					<CardHeading
 						title="Kiwy Memory Footprint Distribution"
 						description="Live physical footprint (incl. Metal GPU) split across control plane and active workers."
 					/>
-					<LayerCard.Body className="flex flex-1 flex-col justify-between gap-4">
-						{vm.rssSlices.length === 0 ? (
-							<Empty
-								size="sm"
-								title="Sampling telemetry…"
-								description="Waiting for first sample."
-							/>
-						) : (
-							<>
-								<ChartFrame ariaLabel="Kiwy process RSS distribution" size="md">
-									<ResponsiveContainer {...RESPONSIVE_CONTAINER_PROPS}>
-										<PieChart>
-											<Pie
-												data={vm.rssSlices}
-												dataKey="mb"
-												nameKey="label"
-												cx="50%"
-												cy="50%"
-												innerRadius="54%"
-												outerRadius="80%"
-												paddingAngle={2}
-												{...LIVE_PIE_ANIMATION}
-											>
-												{vm.rssSlices.map((slice) => (
-													<Cell key={slice.key} fill={slice.color} />
-												))}
-											</Pie>
-											<Tooltip {...chartTooltipProps()} formatter={formatRssTooltipMb} />
-										</PieChart>
-									</ResponsiveContainer>
-								</ChartFrame>
-								<dl className="space-y-2 border-t border-basalt-border/60 pt-3 text-basalt-xs">
-									{vm.rssSlices.map((slice) => (
-										<div key={slice.key} className="flex items-center justify-between gap-2">
-											<dt className="flex min-w-0 items-center gap-2 text-basalt-muted-foreground">
-												<span
-													className="size-2.5 shrink-0 rounded-full"
-													style={{ backgroundColor: slice.color }}
-												/>
-												<span className="truncate font-mono">{slice.label}</span>
-											</dt>
-											<dd className="shrink-0 font-mono font-medium tabular-nums">
-												{slice.formatted}{' '}
-												<span className="text-basalt-muted-foreground">({slice.percent}%)</span>
-											</dd>
-										</div>
-									))}
-									<div className="flex items-center justify-between gap-2 border-t border-basalt-border/40 pt-2">
-										<dt className="text-basalt-muted-foreground">Total Kiwy Footprint</dt>
-										<dd className="font-mono font-medium tabular-nums">
-											{vm.kiwyTotalRssFormatted}
+					{vm.rssSlices.length === 0 ? (
+						<LayerCard.Empty title="Sampling telemetry…" description="Waiting for first sample." />
+					) : (
+						<LayerCard.Body className="flex flex-1 flex-col justify-between gap-4">
+							<ChartFrame ariaLabel="Kiwy process RSS distribution" size="md">
+								<ResponsiveContainer {...RESPONSIVE_CONTAINER_PROPS}>
+									<PieChart>
+										<Pie
+											data={vm.rssSlices}
+											dataKey="mb"
+											nameKey="label"
+											cx="50%"
+											cy="50%"
+											innerRadius="54%"
+											outerRadius="80%"
+											paddingAngle={2}
+											{...LIVE_PIE_ANIMATION}
+										>
+											{vm.rssSlices.map((slice) => (
+												<Cell key={slice.key} fill={slice.color} />
+											))}
+										</Pie>
+										<Tooltip {...chartTooltipProps()} formatter={formatRssTooltipMb} />
+									</PieChart>
+								</ResponsiveContainer>
+							</ChartFrame>
+							<dl className="space-y-2 border-t border-basalt-border/60 pt-3 text-basalt-xs">
+								{vm.rssSlices.map((slice) => (
+									<div key={slice.key} className="flex items-center justify-between gap-2">
+										<dt className="flex min-w-0 items-center gap-2 text-basalt-muted-foreground">
+											<span
+												className="size-2 shrink-0 rounded-basalt-full"
+												style={{ backgroundColor: slice.color }}
+											/>
+											<span className="truncate font-mono">{slice.label}</span>
+										</dt>
+										<dd className="shrink-0 font-mono font-medium tabular-nums">
+											{slice.formatted}{' '}
+											<span className="text-basalt-muted-foreground">({slice.percent}%)</span>
 										</dd>
 									</div>
-								</dl>
-							</>
-						)}
-					</LayerCard.Body>
+								))}
+								<div className="flex items-center justify-between gap-2 border-t border-basalt-border/40 pt-2">
+									<dt className="text-basalt-muted-foreground">Total Kiwy Footprint</dt>
+									<dd className="font-mono font-medium tabular-nums">{vm.kiwyTotalRssFormatted}</dd>
+								</div>
+							</dl>
+						</LayerCard.Body>
+					)}
 				</LayerCard>
 
 				<LayerCard className="flex flex-col xl:col-span-2">
@@ -275,14 +266,10 @@ export function ResourcesView({
 						title="Live CPU Telemetry Timeline"
 						description="Model worker CPU% stacked per loaded model alongside control plane CPU% on a smooth rolling axis."
 					/>
-					<LayerCard.Body className="flex min-h-0 flex-1 flex-col">
-						{vm.cpuSeries.length === 0 ? (
-							<Empty
-								size="sm"
-								title="Sampling telemetry…"
-								description="Waiting for first sample."
-							/>
-						) : (
+					{vm.cpuSeries.length === 0 ? (
+						<LayerCard.Empty title="Sampling telemetry…" description="Waiting for first sample." />
+					) : (
+						<LayerCard.Body className="flex min-h-0 flex-1 flex-col">
 							<ChartFrame
 								ariaLabel="Live CPU telemetry timeline"
 								size="lg"
@@ -344,12 +331,12 @@ export function ResourcesView({
 									</ComposedChart>
 								</ResponsiveContainer>
 							</ChartFrame>
-						)}
-					</LayerCard.Body>
+						</LayerCard.Body>
+					)}
 				</LayerCard>
 			</div>
 
-			<div className="grid grid-cols-1 gap-basalt-layout-lg xl:grid-cols-3">
+			<div className="grid grid-cols-1 gap-basalt-layout xl:grid-cols-3">
 				<LayerCard>
 					<CardHeading
 						title="Unified Memory Allocation"
@@ -385,7 +372,7 @@ export function ResourcesView({
 								<div key={slice.key} className="flex items-center justify-between gap-2">
 									<dt className="flex items-center gap-2 text-basalt-muted-foreground">
 										<span
-											className="size-2.5 shrink-0 rounded-full"
+											className="size-2 shrink-0 rounded-basalt-full"
 											style={{ backgroundColor: slice.color }}
 										/>
 										<span>{slice.label}</span>
@@ -398,7 +385,7 @@ export function ResourcesView({
 							))}
 							<div className="flex items-center justify-between gap-2 border-t border-basalt-border/40 pt-2">
 								<dt className="text-basalt-muted-foreground">Host Swap Used</dt>
-								<dd>
+								<dd className="whitespace-nowrap">
 									<Badge tone={vm.hostSwapTone}>{vm.hostSwapFormatted}</Badge>
 								</dd>
 							</div>
@@ -413,8 +400,8 @@ export function ResourcesView({
 					/>
 					<LayerCard.Body className="flex min-h-0 flex-1 flex-col gap-4">
 						<div className="shrink-0 space-y-2">
-							<div className="flex items-center justify-between">
-								<span className="flex items-center gap-1.5 text-basalt-xs font-medium text-basalt-muted-foreground">
+							<div className="flex items-center justify-between gap-2 whitespace-nowrap">
+								<span className="flex items-center gap-2 text-basalt-xs font-medium text-basalt-muted-foreground">
 									<Zap className="size-3.5 text-basalt-warning" />
 									In-Flight Inference &amp; Streaming ({vm.activeWorkloads.length})
 								</span>
@@ -423,12 +410,12 @@ export function ResourcesView({
 								</Badge>
 							</div>
 							{vm.activeWorkloads.length === 0 ? (
-								<div className="rounded-basalt-md border border-basalt-border/60 bg-basalt-background/40 px-3 py-2.5 text-basalt-xs text-basalt-muted-foreground">
+								<div className="rounded-basalt-md border border-basalt-border/60 bg-basalt-background/40 p-3 text-basalt-xs text-basalt-muted-foreground">
 									No inference requests currently executing. Trigger a Playground run, Smoke test,
 									or downstream API call to inspect live latency and worker utilization here.
 								</div>
 							) : (
-								<div className="space-y-1.5">
+								<div className="space-y-2">
 									{vm.activeWorkloads.map((wk) => (
 										<div
 											key={wk.id}
@@ -441,7 +428,7 @@ export function ResourcesView({
 													on {wk.runtimeId}
 												</span>
 											</div>
-											<div className="flex items-center gap-2">
+											<div className="flex items-center gap-2 whitespace-nowrap">
 												<Badge tone="warning" dot>
 													{wk.phase}
 												</Badge>
@@ -456,9 +443,9 @@ export function ResourcesView({
 						</div>
 
 						{inspectedRow && (
-							<div className="flex min-h-0 flex-1 flex-col gap-2.5 border-t border-basalt-border/60 pt-3">
+							<div className="flex min-h-0 flex-1 flex-col gap-3 border-t border-basalt-border/60 pt-3">
 								<div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
-									<span className="flex items-center gap-1.5 text-basalt-xs font-medium text-basalt-muted-foreground">
+									<span className="flex items-center gap-2 text-basalt-xs font-medium text-basalt-muted-foreground">
 										<Terminal className="size-3.5" />
 										Worker Log Stream ·{' '}
 										<span className="font-mono text-basalt-foreground">
@@ -483,7 +470,7 @@ export function ResourcesView({
 									</div>
 								</div>
 								<div className="relative h-56 xl:h-auto xl:min-h-44 xl:flex-1">
-									<div className="h-full overflow-y-auto rounded-basalt-md border border-basalt-border/60 bg-basalt-background/70 p-2.5 font-mono text-[11px] leading-relaxed xl:absolute xl:inset-0">
+									<div className="h-full overflow-y-auto rounded-basalt-md border border-basalt-border/60 bg-basalt-background/70 p-3 font-mono text-basalt-xs leading-relaxed xl:absolute xl:inset-0">
 										{inspectedRow.runtime.recentLogs.length === 0 ? (
 											<span className="text-basalt-muted-foreground">
 												No recent log output for {inspectedRow.runtime.runtimeId}.
@@ -517,11 +504,16 @@ export function ResourcesView({
 			</div>
 
 			<LayerCard>
-				<CardHeading
-					title="Process & Model Runtime Resource Matrix"
-					description="Live physical footprint (incl. Metal GPU), CPU%, residency policy, loaded models, and peak budget headroom per process."
-				/>
-				<LayerCard.Body className="p-0 overflow-x-auto">
+				<LayerCard.Header divided>
+					<div className="min-w-0 space-y-1">
+						<LayerCard.Title>Process &amp; Model Runtime Resource Matrix</LayerCard.Title>
+						<LayerCard.Description className="font-normal">
+							Live physical footprint (incl. Metal GPU), CPU%, residency policy, loaded models, and
+							peak budget headroom per process.
+						</LayerCard.Description>
+					</div>
+				</LayerCard.Header>
+				<div data-basalt-table-container="" data-edge="attached" className="overflow-x-auto">
 					<Table density="compact">
 						<TableHeader>
 							<TableRow>
@@ -547,7 +539,7 @@ export function ResourcesView({
 								</TableCell>
 								<TableCell className="align-middle whitespace-nowrap">
 									<Badge tone="info" variant="outline">
-										<Gauge className="mr-1 size-3" />
+										<Gauge aria-hidden="true" />
 										Daemon
 									</Badge>
 								</TableCell>
@@ -591,13 +583,13 @@ export function ResourcesView({
 										className="cursor-pointer"
 									>
 										<TableCell className="align-middle whitespace-nowrap">
-											<div className="flex flex-col gap-0.5">
+											<div className="flex flex-col gap-1">
 												<span className="font-medium">{rt.displayName}</span>
 												<span className="font-mono text-basalt-xs text-basalt-muted-foreground">
 													{rt.runtimeId} · {formatDriverLabel(rt.driver)}
 												</span>
 												{rt.loadedModels.length > 0 && (
-													<div className="flex flex-wrap gap-1 pt-0.5">
+													<div className="flex flex-wrap gap-1 pt-1">
 														{rt.loadedModels.map((m) => (
 															<Badge key={m} tone="info" variant="outline">
 																{m}
@@ -678,7 +670,7 @@ export function ResourcesView({
 							})}
 						</TableBody>
 					</Table>
-				</LayerCard.Body>
+				</div>
 			</LayerCard>
 		</>
 	)

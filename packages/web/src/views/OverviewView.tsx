@@ -17,7 +17,6 @@ import {
 	RESPONSIVE_CONTAINER_PROPS,
 } from '@nocoo/basalt/components/chart'
 import { Code } from '@nocoo/basalt/components/code'
-import { Empty } from '@nocoo/basalt/components/empty'
 import { LayerCard } from '@nocoo/basalt/components/layer-card'
 import { Progress } from '@nocoo/basalt/components/progress'
 import { StatCard, StatGrid } from '@nocoo/basalt/components/stat-card'
@@ -92,7 +91,7 @@ export function OverviewView({
 					value={vm.totalStorageFormatted}
 					subtitle={`Weights ${vm.weightsBytesFormatted} · inode-deduplicated`}
 					icon={<HardDrive className="size-4" />}
-					iconColor="text-basalt-primary"
+					iconColor="text-basalt-link"
 					loading={loading && !resources}
 				/>
 				<StatCard
@@ -121,7 +120,7 @@ export function OverviewView({
 				/>
 			</StatGrid>
 
-			<div className="grid grid-cols-1 gap-basalt-layout-lg xl:grid-cols-3">
+			<div className="grid grid-cols-1 gap-basalt-layout xl:grid-cols-3">
 				<LayerCard className="xl:col-span-2">
 					<CardHeading
 						title="Disk Breakdown (Deduplicated)"
@@ -185,7 +184,7 @@ export function OverviewView({
 							</div>
 							<div className="flex items-center justify-between gap-2">
 								<dt className="text-basalt-muted-foreground">Host Swap Used</dt>
-								<dd>
+								<dd className="whitespace-nowrap">
 									<Badge tone={vm.swapTone}>{vm.swapUsedFormatted}</Badge>
 								</dd>
 							</div>
@@ -194,21 +193,21 @@ export function OverviewView({
 				</LayerCard>
 			</div>
 
-			<div className="grid grid-cols-1 gap-basalt-layout-lg xl:grid-cols-3">
+			<div className="grid grid-cols-1 gap-basalt-layout xl:grid-cols-3">
 				<LayerCard>
 					<CardHeading title="Gateway Endpoint" description="Loopback only · no authentication." />
 					<LayerCard.Body className="space-y-3">
-						<Code className="block w-full overflow-x-auto px-2 py-1.5">
+						<Code className="block w-full overflow-x-auto px-3 py-2">
 							http://127.0.0.1:37070/v1
 						</Code>
-						<ul className="space-y-1.5">
+						<ul className="space-y-2">
 							{aliases.map((a) => (
 								<li
 									key={a.alias}
-									className="flex min-w-0 flex-col gap-1 rounded-basalt-md border border-basalt-border/60 bg-basalt-background/40 px-2.5 py-2"
+									className="flex min-w-0 flex-col gap-1 rounded-basalt-md border border-basalt-border/60 bg-basalt-background/40 px-3 py-2"
 								>
 									<Code className="w-fit">{a.alias}</Code>
-									<span className="flex min-w-0 items-center gap-1.5 text-basalt-xs text-basalt-muted-foreground">
+									<span className="flex min-w-0 items-center gap-2 text-basalt-xs text-basalt-muted-foreground">
 										<ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
 										<span className="truncate font-mono">{a.targetModelId}</span>
 									</span>
@@ -228,15 +227,14 @@ export function OverviewView({
 							</Button>
 						}
 					/>
-					<LayerCard.Body>
-						{vm.coldModels.length === 0 ? (
-							<Empty
-								size="sm"
-								title="No cold models"
-								description="Every installed model was used within the last 30 days."
-							/>
-						) : (
-							<ul className="space-y-1.5">
+					{vm.coldModels.length === 0 ? (
+						<LayerCard.Empty
+							title="No cold models"
+							description="Every installed model was used within the last 30 days."
+						/>
+					) : (
+						<LayerCard.Body>
+							<ul className="space-y-2">
 								{vm.coldModels.map((model) => (
 									<li
 										key={model.id}
@@ -258,8 +256,8 @@ export function OverviewView({
 									</li>
 								))}
 							</ul>
-						)}
-					</LayerCard.Body>
+						</LayerCard.Body>
+					)}
 				</LayerCard>
 			</div>
 		</>

@@ -116,17 +116,17 @@ export function PlaygroundView({
 
 			<Tabs defaultValue="stt">
 				<TabsList>
-					<TabsTrigger value="stt" className="gap-1.5">
+					<TabsTrigger value="stt" className="gap-2">
 						<Waves className="size-4" />
 						Speech-to-Text (STT)
 					</TabsTrigger>
-					<TabsTrigger value="tts" className="gap-1.5">
+					<TabsTrigger value="tts" className="gap-2">
 						<Volume2 className="size-4" />
 						Text-to-Speech (TTS)
 					</TabsTrigger>
 				</TabsList>
 
-				<TabsContent value="stt" className="pt-basalt-layout">
+				<TabsContent value="stt">
 					<LayerCard>
 						<CardHeading
 							title="Speech-to-Text"
@@ -134,7 +134,7 @@ export function PlaygroundView({
 						/>
 						<LayerCard.Body className="space-y-4">
 							<div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-								<div className="flex flex-col gap-1.5">
+								<div className="flex flex-col gap-2">
 									<Label>STT Model / Alias</Label>
 									<Select value={sttModel} onValueChange={setSttModel}>
 										<SelectTrigger>
@@ -150,7 +150,7 @@ export function PlaygroundView({
 										</SelectContent>
 									</Select>
 								</div>
-								<div className="flex flex-col gap-1.5">
+								<div className="flex flex-col gap-2">
 									<Label>Language</Label>
 									<Select value={sttLang} onValueChange={setSttLang}>
 										<SelectTrigger>
@@ -164,7 +164,7 @@ export function PlaygroundView({
 										</SelectContent>
 									</Select>
 								</div>
-								<div className="flex flex-col gap-1.5">
+								<div className="flex flex-col gap-2">
 									<Label>Audio File (optional)</Label>
 									<Input
 										type="file"
@@ -175,7 +175,7 @@ export function PlaygroundView({
 								</div>
 							</div>
 
-							<div className="flex flex-col gap-1.5">
+							<div className="flex flex-col gap-2">
 								<Label>Hotwords / Prompt</Label>
 								<Input
 									value={sttPrompt}
@@ -190,38 +190,37 @@ export function PlaygroundView({
 									Transcribe Audio
 								</Button>
 							</div>
-
-							{sttResult && (
-								<LayerCard.Well className="space-y-3">
-									<div className="flex flex-wrap items-center gap-1.5">
-										<Badge tone="success">{sttResult.resolvedModel}</Badge>
-										<Badge tone="neutral">Decode {sttResult.decodeMs.toFixed(1)} ms</Badge>
-										<Badge tone="neutral">Queue {sttResult.queueMs.toFixed(1)} ms</Badge>
-										{sttResult.warnings.map((w) => (
-											<Badge key={w} tone="warning">
-												{formatWarningLabel(w)}
+						</LayerCard.Body>
+						{sttResult && (
+							<LayerCard.Well className="space-y-3">
+								<div className="flex flex-wrap items-center gap-2 whitespace-nowrap">
+									<Badge tone="success">{sttResult.resolvedModel}</Badge>
+									<Badge tone="neutral">Decode {sttResult.decodeMs.toFixed(1)} ms</Badge>
+									<Badge tone="neutral">Queue {sttResult.queueMs.toFixed(1)} ms</Badge>
+									{sttResult.warnings.map((w) => (
+										<Badge key={w} tone="warning">
+											{formatWarningLabel(w)}
+										</Badge>
+									))}
+								</div>
+								<p className="text-basalt-base font-medium" data-testid="stt-transcript-output">
+									{sttResult.response.text}
+								</p>
+								{sttResult.response.words && sttResult.response.words.length > 0 && (
+									<div className="flex flex-wrap gap-1 whitespace-nowrap">
+										{sttResult.response.words.map((w, idx) => (
+											<Badge key={`${w.word}-${idx}`} tone="neutral" variant="outline">
+												{w.word} · {w.start.toFixed(2)}s
 											</Badge>
 										))}
 									</div>
-									<p className="text-basalt-base font-medium" data-testid="stt-transcript-output">
-										{sttResult.response.text}
-									</p>
-									{sttResult.response.words && sttResult.response.words.length > 0 && (
-										<div className="flex flex-wrap gap-1">
-											{sttResult.response.words.map((w, idx) => (
-												<Badge key={`${w.word}-${idx}`} tone="neutral" variant="outline">
-													{w.word} · {w.start.toFixed(2)}s
-												</Badge>
-											))}
-										</div>
-									)}
-								</LayerCard.Well>
-							)}
-						</LayerCard.Body>
+								)}
+							</LayerCard.Well>
+						)}
 					</LayerCard>
 				</TabsContent>
 
-				<TabsContent value="tts" className="pt-basalt-layout">
+				<TabsContent value="tts">
 					<LayerCard>
 						<CardHeading
 							title="Text-to-Speech"
@@ -229,7 +228,7 @@ export function PlaygroundView({
 						/>
 						<LayerCard.Body className="space-y-4">
 							<div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-								<div className="flex flex-col gap-1.5">
+								<div className="flex flex-col gap-2">
 									<Label>TTS Model / Alias</Label>
 									<Select value={ttsModel} onValueChange={setTtsModel}>
 										<SelectTrigger>
@@ -245,7 +244,7 @@ export function PlaygroundView({
 										</SelectContent>
 									</Select>
 								</div>
-								<div className="flex flex-col gap-1.5">
+								<div className="flex flex-col gap-2">
 									<Label>Reference Voice</Label>
 									<Select value={ttsVoice} onValueChange={setTtsVoice}>
 										<SelectTrigger>
@@ -260,7 +259,7 @@ export function PlaygroundView({
 										</SelectContent>
 									</Select>
 								</div>
-								<div className="flex flex-col gap-1.5">
+								<div className="flex flex-col gap-2">
 									<Label>Style Instructions (optional)</Label>
 									<Input
 										value={ttsInstructions}
@@ -270,7 +269,7 @@ export function PlaygroundView({
 								</div>
 							</div>
 
-							<div className="flex flex-col gap-1.5">
+							<div className="flex flex-col gap-2">
 								<div className="flex items-center justify-between">
 									<Label>Input Text</Label>
 									<span className="font-mono text-basalt-xs tabular-nums text-basalt-muted-foreground">
@@ -310,21 +309,20 @@ export function PlaygroundView({
 									Synthesize Speech
 								</Button>
 							</div>
-
-							{ttsResult && (
-								<LayerCard.Well className="space-y-3" data-testid="tts-audio-output">
-									<div className="flex flex-wrap items-center gap-1.5">
-										<Badge tone="success">{ttsResult.resolvedModel}</Badge>
-										<Badge tone="info">{ttsResult.sampleRate} Hz Native</Badge>
-										<Badge tone="neutral">{ttsResult.durationMs} ms</Badge>
-										<Badge tone="neutral">Decode {ttsResult.decodeMs.toFixed(1)} ms</Badge>
-									</div>
-									<audio controls src={ttsResult.audioBlobUrl} className="w-full">
-										<track kind="captions" />
-									</audio>
-								</LayerCard.Well>
-							)}
 						</LayerCard.Body>
+						{ttsResult && (
+							<LayerCard.Well className="space-y-3" data-testid="tts-audio-output">
+								<div className="flex flex-wrap items-center gap-2 whitespace-nowrap">
+									<Badge tone="success">{ttsResult.resolvedModel}</Badge>
+									<Badge tone="info">{ttsResult.sampleRate} Hz Native</Badge>
+									<Badge tone="neutral">{ttsResult.durationMs} ms</Badge>
+									<Badge tone="neutral">Decode {ttsResult.decodeMs.toFixed(1)} ms</Badge>
+								</div>
+								<audio controls src={ttsResult.audioBlobUrl} className="w-full">
+									<track kind="captions" />
+								</audio>
+							</LayerCard.Well>
+						)}
 					</LayerCard>
 				</TabsContent>
 			</Tabs>

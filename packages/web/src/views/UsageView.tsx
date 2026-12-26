@@ -8,7 +8,6 @@ import {
 	GRID_PROPS,
 	RESPONSIVE_CONTAINER_PROPS,
 } from '@nocoo/basalt/components/chart'
-import { Empty } from '@nocoo/basalt/components/empty'
 import { Input } from '@nocoo/basalt/components/input'
 import { LayerCard } from '@nocoo/basalt/components/layer-card'
 import {
@@ -91,14 +90,13 @@ export function UsageView({
 					title="Calls by Model Over Time"
 					description="Per-model invocation timeline color-coded by logical model."
 				/>
-				<LayerCard.Body>
-					{timeSeries.points.length === 0 ? (
-						<Empty
-							size="sm"
-							title="No usage events yet"
-							description="Gateway calls from Playground, CLI, and downstream apps will appear here."
-						/>
-					) : (
+				{timeSeries.points.length === 0 ? (
+					<LayerCard.Empty
+						title="No usage events yet"
+						description="Gateway calls from Playground, CLI, and downstream apps will appear here."
+					/>
+				) : (
+					<LayerCard.Body>
 						<ChartFrame ariaLabel="Calls by model over time" size="md">
 							<ResponsiveContainer {...RESPONSIVE_CONTAINER_PROPS}>
 								<LineChart
@@ -129,8 +127,8 @@ export function UsageView({
 								</LineChart>
 							</ResponsiveContainer>
 						</ChartFrame>
-					)}
-				</LayerCard.Body>
+					</LayerCard.Body>
+				)}
 			</LayerCard>
 
 			<LayerCard>
@@ -138,7 +136,7 @@ export function UsageView({
 					title={`Request Audit Log (${visibleEvents.length})`}
 					description="Every gateway call with caller, latency, RTFx, and capability warnings."
 				/>
-				<LayerCard.Body className="space-y-3 overflow-x-auto">
+				<LayerCard.Body>
 					<div className="flex flex-wrap items-center gap-2">
 						<Input
 							value={usageFilter.caller}
@@ -163,13 +161,19 @@ export function UsageView({
 							</SelectContent>
 						</Select>
 					</div>
-					{visibleEvents.length === 0 ? (
-						<Empty
-							size="sm"
-							title="No matching requests"
-							description="Adjust the caller or status filter to see more audit events."
-						/>
-					) : (
+				</LayerCard.Body>
+				{visibleEvents.length === 0 ? (
+					<LayerCard.Empty
+						title="No matching requests"
+						description="Adjust the caller or status filter to see more audit events."
+						className="border-t border-basalt-border/60"
+					/>
+				) : (
+					<div
+						data-basalt-table-container=""
+						data-edge="attached"
+						className="overflow-x-auto border-t border-basalt-border/60"
+					>
 						<Table density="compact">
 							<TableHeader>
 								<TableRow>
@@ -201,7 +205,7 @@ export function UsageView({
 										<TableCell className="align-middle whitespace-nowrap font-mono text-basalt-xs">
 											{ev.caller}
 										</TableCell>
-										<TableCell className="align-middle">
+										<TableCell className="align-middle whitespace-nowrap">
 											<Badge tone={requestOutcomeTone(ev.status)}>
 												{formatRequestOutcome(ev.status, ev.httpStatus)}
 											</Badge>
@@ -219,7 +223,7 @@ export function UsageView({
 											{ev.decodeMs ? `${ev.decodeMs.toFixed(1)} ms` : '—'} · {formatRtfx(ev.rtfx)}
 										</TableCell>
 										<TableCell className="align-middle">
-											<div className="flex flex-wrap items-center gap-1">
+											<div className="flex flex-wrap items-center gap-1 whitespace-nowrap">
 												{ev.warnings.map((w) => (
 													<Badge key={w} tone="warning">
 														{formatWarningLabel(w)}
@@ -231,8 +235,8 @@ export function UsageView({
 								))}
 							</TableBody>
 						</Table>
-					)}
-				</LayerCard.Body>
+					</div>
+				)}
 			</LayerCard>
 		</>
 	)
