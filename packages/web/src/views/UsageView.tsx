@@ -10,6 +10,7 @@ import {
 } from '@nocoo/basalt/components/chart'
 import { Input } from '@nocoo/basalt/components/input'
 import { LayerCard } from '@nocoo/basalt/components/layer-card'
+import { PageHeader } from '@nocoo/basalt/components/page-header'
 import {
 	Select,
 	SelectContent,
@@ -17,6 +18,7 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from '@nocoo/basalt/components/select'
+import { Separator } from '@nocoo/basalt/components/separator'
 import {
 	Table,
 	TableBody,
@@ -41,7 +43,6 @@ import {
 
 import { CardHeading } from '../components/CardHeading.tsx'
 import { TaskTag } from '../components/StatusBadges.tsx'
-import { WorkspacePageHeader } from '../components/WorkspacePageHeader.tsx'
 import {
 	buildUsageTimeSeries,
 	filterUsageEvents,
@@ -74,7 +75,7 @@ export function UsageView({
 
 	return (
 		<>
-			<WorkspacePageHeader
+			<PageHeader
 				title="Usage & Audit"
 				description="Monitor per-model invocation timelines and audit every local gateway request."
 				actions={
@@ -162,18 +163,14 @@ export function UsageView({
 						</Select>
 					</div>
 				</LayerCard.Body>
+				<Separator />
 				{visibleEvents.length === 0 ? (
 					<LayerCard.Empty
 						title="No matching requests"
 						description="Adjust the caller or status filter to see more audit events."
-						className="border-t border-basalt-border/60"
 					/>
 				) : (
-					<div
-						data-basalt-table-container=""
-						data-edge="attached"
-						className="overflow-x-auto border-t border-basalt-border/60"
-					>
+					<div data-basalt-table-container="" data-edge="attached" className="overflow-x-auto">
 						<Table density="compact">
 							<TableHeader>
 								<TableRow>

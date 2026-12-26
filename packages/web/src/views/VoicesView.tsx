@@ -4,12 +4,12 @@ import { Button } from '@nocoo/basalt/components/button'
 import { Input } from '@nocoo/basalt/components/input'
 import { Label } from '@nocoo/basalt/components/label'
 import { LayerCard } from '@nocoo/basalt/components/layer-card'
+import { PageHeader } from '@nocoo/basalt/components/page-header'
 import { Textarea } from '@nocoo/basalt/components/textarea'
 import { CheckCircle2, Sparkles, Trash2, Upload } from '@nocoo/basalt/icons'
 import { useState } from 'react'
 
 import { CardHeading } from '../components/CardHeading.tsx'
-import { WorkspacePageHeader } from '../components/WorkspacePageHeader.tsx'
 import { createBrowserTestWav } from '../viewmodels/playground.state.ts'
 
 export function VoicesView({
@@ -62,7 +62,7 @@ export function VoicesView({
 
 	return (
 		<>
-			<WorkspacePageHeader
+			<PageHeader
 				title="Reference Voice Library"
 				description="Managed WAV voice profiles verified by SHA-256 on every synthesis request. Draft transcripts with local STT in one click."
 			/>

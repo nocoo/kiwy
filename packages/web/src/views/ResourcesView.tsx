@@ -9,7 +9,9 @@ import {
 	RESPONSIVE_CONTAINER_PROPS,
 } from '@nocoo/basalt/components/chart'
 import { LayerCard } from '@nocoo/basalt/components/layer-card'
+import { PageHeader } from '@nocoo/basalt/components/page-header'
 import { Progress } from '@nocoo/basalt/components/progress'
+import { SegmentControl } from '@nocoo/basalt/components/segment-control'
 import { StatCard, StatGrid } from '@nocoo/basalt/components/stat-card'
 import {
 	Table,
@@ -51,7 +53,6 @@ import {
 
 import { CardHeading } from '../components/CardHeading.tsx'
 import { RuntimeStatusBadge, TaskTag } from '../components/StatusBadges.tsx'
-import { WorkspacePageHeader } from '../components/WorkspacePageHeader.tsx'
 import { formatDriverLabel, formatResidencyLabel } from '../viewmodels/badge-format.state.ts'
 import { getSeriesColor, NEUTRAL_OTHER_COLOR } from '../viewmodels/chart-palette.state.ts'
 import { buildResourcesViewModel, formatTimeHms } from '../viewmodels/resources.state.ts'
@@ -149,7 +150,7 @@ export function ResourcesView({
 
 	return (
 		<>
-			<WorkspacePageHeader
+			<PageHeader
 				title="Local Resources & Telemetry"
 				description="Live process footprint for the Kiwy control plane, loaded model workers, active workloads, and unified memory time-series."
 				actions={
@@ -452,22 +453,17 @@ export function ResourcesView({
 											{inspectedRow.runtime.runtimeId}
 										</span>
 									</span>
-									<div className="flex flex-wrap gap-1">
-										{vm.runtimeRows.map((row) => (
-											<Button
-												key={row.runtime.runtimeId}
-												size="sm"
-												variant={
-													row.runtime.runtimeId === inspectedRow.runtime.runtimeId
-														? 'default'
-														: 'outline'
-												}
-												onClick={() => setSelectedRuntimeId(row.runtime.runtimeId)}
-											>
-												{row.runtime.runtimeId}
-											</Button>
-										))}
-									</div>
+									<SegmentControl
+										appearance="surface"
+										aria-label="Worker log stream"
+										value={inspectedRow.runtime.runtimeId}
+										onValueChange={setSelectedRuntimeId}
+										options={vm.runtimeRows.map((row) => ({
+											value: row.runtime.runtimeId,
+											label: row.runtime.runtimeId,
+										}))}
+										className="max-w-full"
+									/>
 								</div>
 								<div className="relative h-56 xl:h-auto xl:min-h-44 xl:flex-1">
 									<div className="h-full overflow-y-auto rounded-basalt-md border border-basalt-border/60 bg-basalt-background/70 p-3 font-mono text-basalt-xs leading-relaxed xl:absolute xl:inset-0">

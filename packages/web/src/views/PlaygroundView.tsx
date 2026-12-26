@@ -4,6 +4,7 @@ import { Button } from '@nocoo/basalt/components/button'
 import { Input } from '@nocoo/basalt/components/input'
 import { Label } from '@nocoo/basalt/components/label'
 import { LayerCard } from '@nocoo/basalt/components/layer-card'
+import { PageHeader } from '@nocoo/basalt/components/page-header'
 import {
 	Select,
 	SelectContent,
@@ -17,7 +18,6 @@ import { Play, Volume2, Waves } from '@nocoo/basalt/icons'
 import { useState } from 'react'
 
 import { CardHeading } from '../components/CardHeading.tsx'
-import { WorkspacePageHeader } from '../components/WorkspacePageHeader.tsx'
 import type { SttPlaygroundResult, TtsPlaygroundResult } from '../services/api-client.ts'
 import { formatWarningLabel } from '../viewmodels/badge-format.state.ts'
 import { createBrowserTestWav, evaluateSyncTtsGuard } from '../viewmodels/playground.state.ts'
@@ -109,7 +109,7 @@ export function PlaygroundView({
 
 	return (
 		<>
-			<WorkspacePageHeader
+			<PageHeader
 				title="STT & TTS Playground"
 				description="Run live speech recognition and voice synthesis through the loopback /v1/* gateway."
 			/>

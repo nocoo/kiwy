@@ -3,6 +3,8 @@ import { Badge } from '@nocoo/basalt/components/badge'
 import { Button } from '@nocoo/basalt/components/button'
 import { Label } from '@nocoo/basalt/components/label'
 import { LayerCard } from '@nocoo/basalt/components/layer-card'
+import { Link } from '@nocoo/basalt/components/link'
+import { PageHeader } from '@nocoo/basalt/components/page-header'
 import { Progress } from '@nocoo/basalt/components/progress'
 import {
 	Select,
@@ -16,7 +18,6 @@ import { Play, RefreshCw, Square } from '@nocoo/basalt/icons'
 import { useState } from 'react'
 
 import { CardHeading } from '../components/CardHeading.tsx'
-import { WorkspacePageHeader } from '../components/WorkspacePageHeader.tsx'
 import { computeJobProgressPercent, jobStatusTone } from '../viewmodels/activity.state.ts'
 import { formatJobStatusLabel } from '../viewmodels/badge-format.state.ts'
 
@@ -72,7 +73,7 @@ export function JobsView({
 
 	return (
 		<>
-			<WorkspacePageHeader
+			<PageHeader
 				title="Async Jobs"
 				description="Queue multi-segment longform TTS jobs, inspect checkpoints, and download verified artifacts."
 				actions={
@@ -178,24 +179,24 @@ export function JobsView({
 										</div>
 										<div className="flex items-center gap-2">
 											{job.artifacts.includes('master.wav') && (
-												<a
+												<Link
 													href={`/api/jobs/${encodeURIComponent(job.id)}/artifacts/master.wav`}
 													target="_blank"
 													rel="noreferrer"
-													className="text-basalt-xs font-medium text-basalt-primary underline-offset-2 hover:underline"
+													className="text-basalt-xs font-medium"
 												>
 													master.wav
-												</a>
+												</Link>
 											)}
 											{job.artifacts.includes('verify.json') && (
-												<a
+												<Link
 													href={`/api/jobs/${encodeURIComponent(job.id)}/artifacts/verify.json`}
 													target="_blank"
 													rel="noreferrer"
-													className="text-basalt-xs font-medium text-basalt-primary underline-offset-2 hover:underline"
+													className="text-basalt-xs font-medium"
 												>
 													verify.json
-												</a>
+												</Link>
 											)}
 											{job.status === 'running' && (
 												<Button

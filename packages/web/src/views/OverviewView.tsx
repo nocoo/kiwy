@@ -18,6 +18,7 @@ import {
 } from '@nocoo/basalt/components/chart'
 import { Code } from '@nocoo/basalt/components/code'
 import { LayerCard } from '@nocoo/basalt/components/layer-card'
+import { PageHeader } from '@nocoo/basalt/components/page-header'
 import { Progress } from '@nocoo/basalt/components/progress'
 import { StatCard, StatGrid } from '@nocoo/basalt/components/stat-card'
 import { Activity, ArrowRight, Cpu, HardDrive, RefreshCw, Trash2 } from '@nocoo/basalt/icons'
@@ -35,7 +36,6 @@ import {
 
 import { CardHeading } from '../components/CardHeading.tsx'
 import { TaskTag } from '../components/StatusBadges.tsx'
-import { WorkspacePageHeader } from '../components/WorkspacePageHeader.tsx'
 import { getDiskSliceColor } from '../viewmodels/chart-palette.state.ts'
 import { buildOverviewViewModel } from '../viewmodels/overview.state.ts'
 
@@ -68,7 +68,7 @@ export function OverviewView({
 
 	return (
 		<>
-			<WorkspacePageHeader
+			<PageHeader
 				title="Overview & Storage"
 				description="Unified local STT & TTS weight store, memory guard, and OpenAI-compatible loopback gateway."
 				actions={

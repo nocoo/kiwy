@@ -19,6 +19,7 @@ import {
 } from '@nocoo/basalt/components/dialog'
 import { Input } from '@nocoo/basalt/components/input'
 import { LayerCard } from '@nocoo/basalt/components/layer-card'
+import { PageHeader } from '@nocoo/basalt/components/page-header'
 import { SegmentControl } from '@nocoo/basalt/components/segment-control'
 import {
 	Select,
@@ -55,7 +56,6 @@ import { type ReactNode, useState } from 'react'
 
 import { CardHeading } from '../components/CardHeading.tsx'
 import { RuntimeStatusBadge, TaskTag } from '../components/StatusBadges.tsx'
-import { WorkspacePageHeader } from '../components/WorkspacePageHeader.tsx'
 import type { DeletePreviewResponse } from '../services/api-client.ts'
 import {
 	formatCallCount,
@@ -188,7 +188,7 @@ export function ModelsView({
 
 	return (
 		<>
-			<WorkspacePageHeader
+			<PageHeader
 				title="Models, Weights & Runtimes"
 				description="Inspect honest model capabilities, verify weight manifests, control isolated workers, and manage logical aliases."
 				filters={
@@ -338,15 +338,15 @@ export function ModelsView({
 													</span>
 													<span className="text-basalt-muted-foreground">{model.license}</span>
 													{hasWeightUpdate(model) && (
-														<button
-															type="button"
+														<Button
+															size="sm"
+															variant="outline"
+															className="w-fit"
 															onClick={() => openUpgrade(model)}
-															className="w-fit cursor-pointer"
 														>
-															<Badge tone="warning" className="w-fit">
-																Update · {formatShortRevision(model.latestRemoteRevision ?? '')}
-															</Badge>
-														</button>
+															<ArrowUpCircle className="text-basalt-warning" />
+															Update · {formatShortRevision(model.latestRemoteRevision ?? '')}
+														</Button>
 													)}
 												</div>
 											</TableCell>
