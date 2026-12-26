@@ -1,43 +1,20 @@
 import { toast } from '@nocoo/basalt/components/toast'
-import { AlertCircle, AlertTriangle, CheckCircle2, Info } from '@nocoo/basalt/icons'
 import type { ComponentType } from 'react'
 
 type ToastTone = 'success' | 'warning' | 'danger' | 'info'
 type IconComponent = ComponentType<{ className?: string; 'aria-hidden'?: boolean }>
-
-const TONE_STYLES: Record<ToastTone, string> = {
-	success: 'bg-basalt-success-tint text-basalt-success',
-	warning: 'bg-basalt-warning-tint text-basalt-warning',
-	danger: 'bg-basalt-danger-tint text-basalt-danger',
-	info: 'bg-basalt-info-tint text-basalt-info',
-}
-
-const DEFAULT_ICONS: Record<ToastTone, IconComponent> = {
-	success: CheckCircle2,
-	warning: AlertTriangle,
-	danger: AlertCircle,
-	info: Info,
-}
 
 interface NotifyOptions {
 	description?: string
 	icon?: IconComponent
 }
 
-function renderBadgeIcon(tone: ToastTone, CustomIcon?: IconComponent) {
-	const Icon = CustomIcon ?? DEFAULT_ICONS[tone]
-	return (
-		<span
-			className={`inline-flex size-5 shrink-0 items-center justify-center rounded-full ${TONE_STYLES[tone]}`}
-		>
-			<Icon className="size-3" aria-hidden />
-		</span>
-	)
-}
-
 function emit(tone: ToastTone, title: string, options: NotifyOptions = {}) {
-	const icon = renderBadgeIcon(tone, options.icon)
-	const payload = { description: options.description, icon }
+	const Icon = options.icon
+	const payload = {
+		description: options.description,
+		...(Icon ? { icon: <Icon className="size-basalt-icon-lg" aria-hidden /> } : {}),
+	}
 	switch (tone) {
 		case 'success':
 			return toast.success(title, payload)

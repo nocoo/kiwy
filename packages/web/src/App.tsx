@@ -317,21 +317,7 @@ export function App() {
 		<ThemeProvider>
 			<AccentProvider>
 				<TooltipProvider>
-					<Toaster
-						position="bottom-right"
-						toastOptions={{
-							unstyled: true,
-							classNames: {
-								toast:
-									'basalt-ui basalt-toast flex w-full items-center gap-2.5 rounded-basalt-md border border-basalt-border bg-basalt-popover px-3 py-2.5 text-basalt-sm leading-snug text-basalt-foreground shadow-basalt-floating [&_[data-content]]:min-w-0 [&_[data-content]]:flex-1',
-								icon: 'flex size-5 shrink-0 items-center justify-center',
-								title: 'text-basalt-sm font-medium leading-snug',
-								description: 'mt-0.5 text-basalt-xs leading-normal text-basalt-muted-foreground',
-								closeButton:
-									'basalt-action basalt-action-icon order-last inline-flex shrink-0 cursor-pointer items-center justify-center rounded-basalt-sm text-basalt-muted-foreground hover:bg-basalt-hover hover:text-basalt-foreground',
-							},
-						}}
-					/>
+					<Toaster position="bottom-right" />
 					<AppFrame
 						activeRoute={route}
 						version={live?.version ?? rootPkg.version}
