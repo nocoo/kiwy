@@ -31,7 +31,7 @@
 		"release": "bun run scripts/release.ts"
 	},
 	"devDependencies": {
-		"@playwright/test": "1.65.1",
+		"@playwright/test": "1.66.1",
 		"@types/bun": "^1.2.4"
 	}
 }
