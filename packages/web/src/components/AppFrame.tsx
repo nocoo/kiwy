@@ -1,4 +1,4 @@
-import { AppHeader, ProjectLinks } from '@nocoo/basalt/components/app-header'
+import { AppHeader, AppHeaderMenuButton, ProjectLinks } from '@nocoo/basalt/components/app-header'
 import { AppMain, AppShell, AppSkipLink } from '@nocoo/basalt/components/app-shell'
 import { Badge } from '@nocoo/basalt/components/badge'
 import {
@@ -6,6 +6,7 @@ import {
 	Sidebar,
 	SidebarBrand,
 	SidebarCard,
+	SidebarDrawer,
 	SidebarFooter,
 	SidebarGroup,
 	SidebarHeader,
@@ -16,7 +17,7 @@ import {
 } from '@nocoo/basalt/components/sidebar'
 import { ThemeToggle } from '@nocoo/basalt/components/theme-toggle'
 import { Activity, Cpu, FlaskConical, Gauge, HardDrive, ListChecks, Mic } from '@nocoo/basalt/icons'
-import type { ReactNode } from 'react'
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
 import { getRouteMeta, KIWY_ROUTES, type KiwyRoute } from '../viewmodels/navigation.state.ts'
 
@@ -48,8 +49,15 @@ export function AppFrame({
 	children: ReactNode
 }) {
 	const meta = getRouteMeta(activeRoute)
+	const [mobileOpen, setMobileOpen] = useState(false)
+	const mobileTriggerRef = useRef<HTMLButtonElement>(null)
+	const mobileNavId = useId()
 
-	const renderGroup = (group: 'workspace' | 'assets', label: string) => {
+	useEffect(() => {
+		setMobileOpen(false)
+	}, [activeRoute])
+
+	const renderGroup = (group: 'workspace' | 'assets', label: string, isDrawer: boolean) => {
 		const items = KIWY_ROUTES.filter((item) => item.group === group)
 		return (
 			<SidebarGroup key={group} label={label} defaultOpen>
@@ -58,10 +66,13 @@ export function AppFrame({
 					return (
 						<SidebarItem
 							key={item.route}
-							icon={<Icon className="size-basalt-icon-lg shrink-0" />}
+							icon={<Icon aria-hidden="true" />}
 							label={item.label}
 							active={activeRoute === item.route}
-							onClick={() => onNavigate(item.route)}
+							onClick={() => {
+								onNavigate(item.route)
+								if (isDrawer) setMobileOpen(false)
+							}}
 						/>
 					)
 				})}
@@ -69,47 +80,75 @@ export function AppFrame({
 		)
 	}
 
+	const renderSidebar = (isDrawer: boolean) => (
+		<Sidebar resizable={!isDrawer}>
+			<SidebarHeader>
+				<SidebarBrand
+					logo={
+						<img
+							src="/logo-64.png"
+							srcSet="/logo-64.png 1x, /logo-128.png 2x"
+							alt=""
+							width={24}
+							height={24}
+							data-testid={isDrawer ? undefined : 'sidebar-logo'}
+						/>
+					}
+					name="Kiwy"
+					version={`v${version}`}
+					action={
+						isDrawer ? (
+							<SidebarToggle mode="dismiss" onDismiss={() => setMobileOpen(false)} />
+						) : (
+							<SidebarToggle />
+						)
+					}
+				/>
+			</SidebarHeader>
+			<SidebarNav>
+				{renderGroup('workspace', 'Gateway', isDrawer)}
+				{renderGroup('assets', 'Local Assets', isDrawer)}
+			</SidebarNav>
+			{(isDrawer || !collapsed) && (
+				<SidebarFooter>
+					<SidebarCard className="flex flex-col items-start gap-2 text-basalt-xs text-basalt-muted-foreground">
+						<span className="font-mono tabular-nums">127.0.0.1:37070</span>
+						<Badge tone={mockWorkers ? 'warning' : 'success'} dot>
+							{mockWorkers ? 'Mock Workers' : 'Local MLX'}
+						</Badge>
+					</SidebarCard>
+				</SidebarFooter>
+			)}
+		</Sidebar>
+	)
+
 	return (
 		<SidebarProvider collapsed={collapsed} onCollapsedChange={onCollapsedChange}>
-			<AppShell layout="workspace" className="relative">
+			<AppShell className="relative">
 				<AppSkipLink>Skip to main content</AppSkipLink>
-				<Sidebar collapsed={collapsed}>
-					<SidebarHeader>
-						<SidebarBrand
-							logo={
-								<img
-									src="/logo-64.png"
-									srcSet="/logo-64.png 1x, /logo-128.png 2x"
-									alt=""
-									width={24}
-									height={24}
-									data-testid="sidebar-logo"
-									className="size-6 shrink-0 object-contain"
-								/>
-							}
-							name="Kiwy"
-							version={`v${version}`}
-							action={<SidebarToggle />}
-						/>
-					</SidebarHeader>
-					<SidebarNav>
-						{renderGroup('workspace', 'Gateway')}
-						{renderGroup('assets', 'Local Assets')}
-					</SidebarNav>
-					{!collapsed && (
-						<SidebarFooter>
-							<SidebarCard className="flex flex-col items-start gap-2 whitespace-nowrap text-basalt-xs text-basalt-muted-foreground">
-								<span className="font-mono tabular-nums">127.0.0.1:37070</span>
-								<Badge tone={mockWorkers ? 'warning' : 'success'} dot>
-									{mockWorkers ? 'Mock Workers' : 'Local MLX'}
-								</Badge>
-							</SidebarCard>
-						</SidebarFooter>
-					)}
-				</Sidebar>
+				<div className="hidden shrink-0 md:flex">{renderSidebar(false)}</div>
+				<SidebarDrawer
+					id={mobileNavId}
+					open={mobileOpen}
+					onOpenChange={setMobileOpen}
+					returnFocusRef={mobileTriggerRef}
+					title="Navigation"
+				>
+					{renderSidebar(true)}
+				</SidebarDrawer>
 				<AppMain>
 					<AppHeader
+						leading={
+							<AppHeaderMenuButton
+								ref={mobileTriggerRef}
+								className="md:hidden"
+								aria-expanded={mobileOpen}
+								aria-controls={mobileNavId}
+								onClick={() => setMobileOpen(true)}
+							/>
+						}
 						breadcrumbs={[{ label: 'Kiwy' }, { label: meta.label }]}
+						titleAs="span"
 						actions={
 							<>
 								<ProjectLinks github="nocoo/kiwy" hexly="kiwy" name="Kiwy" />
@@ -117,11 +156,11 @@ export function AppFrame({
 							</>
 						}
 					/>
-					<div className="flex min-h-0 min-w-0 flex-1 flex-col px-basalt-space-lg pb-basalt-space-lg md:px-basalt-layout-sm md:pb-basalt-layout-sm">
-						<ContentIsland>
-							<div className="flex min-w-0 flex-col gap-basalt-layout-lg">{children}</div>
-						</ContentIsland>
-					</div>
+					<ContentIsland>
+						<div className="flex min-w-0 flex-col gap-basalt-layout md:gap-basalt-layout-lg">
+							{children}
+						</div>
+					</ContentIsland>
 				</AppMain>
 			</AppShell>
 		</SidebarProvider>

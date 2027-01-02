@@ -90,11 +90,11 @@ export function JobsView({
 					description="Chunks scripts, writes resumable segment checkpoints, and verifies output with local STT."
 				/>
 				<LayerCard.Body className="space-y-4">
-					<div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-						<div className="flex flex-col gap-2">
+					<div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-3">
+						<div className="flex min-w-0 flex-col gap-2">
 							<Label>TTS Model</Label>
 							<Select value={jobModel} onValueChange={setJobModel}>
-								<SelectTrigger>
+								<SelectTrigger className="min-w-0 [&>span]:truncate">
 									<SelectValue />
 								</SelectTrigger>
 								<SelectContent>
@@ -107,10 +107,10 @@ export function JobsView({
 								</SelectContent>
 							</Select>
 						</div>
-						<div className="flex flex-col gap-2">
+						<div className="flex min-w-0 flex-col gap-2">
 							<Label>Reference Voice</Label>
 							<Select value={jobVoice} onValueChange={setJobVoice}>
-								<SelectTrigger>
+								<SelectTrigger className="min-w-0 [&>span]:truncate">
 									<SelectValue placeholder="Voice profile" />
 								</SelectTrigger>
 								<SelectContent>
@@ -122,10 +122,10 @@ export function JobsView({
 								</SelectContent>
 							</Select>
 						</div>
-						<div className="flex flex-col gap-2">
+						<div className="flex min-w-0 flex-col gap-2">
 							<Label>Local STT Self-Verification</Label>
 							<Select value={verifyStt} onValueChange={setVerifyStt}>
-								<SelectTrigger>
+								<SelectTrigger className="min-w-0 [&>span]:truncate">
 									<SelectValue />
 								</SelectTrigger>
 								<SelectContent>
@@ -168,7 +168,7 @@ export function JobsView({
 									data-testid={`job-row-${job.id}`}
 								>
 									<div className="flex flex-wrap items-center justify-between gap-2">
-										<div className="flex items-center gap-2">
+										<div className="flex min-w-0 flex-wrap items-center gap-2">
 											<span className="font-mono font-medium">{job.id}</span>
 											<Badge tone={jobStatusTone(job.status)} dot>
 												{formatJobStatusLabel(job.status)}
@@ -177,7 +177,7 @@ export function JobsView({
 												{job.modelId} · {job.completedSegments}/{job.totalSegments} segments
 											</span>
 										</div>
-										<div className="flex items-center gap-2">
+										<div className="flex flex-wrap items-center gap-2">
 											{job.artifacts.includes('master.wav') && (
 												<Link
 													href={`/api/jobs/${encodeURIComponent(job.id)}/artifacts/master.wav`}

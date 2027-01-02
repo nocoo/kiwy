@@ -73,8 +73,8 @@ export function VoicesView({
 					description="Upload a clean WAV reference clip, or leave it empty to create a synthetic test profile."
 				/>
 				<LayerCard.Body className="space-y-4">
-					<div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-						<div className="flex flex-col gap-2">
+					<div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-3">
+						<div className="flex min-w-0 flex-col gap-2">
 							<Label>Voice ID</Label>
 							<Input
 								value={id}
@@ -82,7 +82,7 @@ export function VoicesView({
 								placeholder="e.g. podcast-host-2"
 							/>
 						</div>
-						<div className="flex flex-col gap-2">
+						<div className="flex min-w-0 flex-col gap-2">
 							<Label>Display Name</Label>
 							<Input
 								value={displayName}
@@ -90,7 +90,7 @@ export function VoicesView({
 								placeholder="e.g. Podcast Host 2"
 							/>
 						</div>
-						<div className="flex flex-col gap-2">
+						<div className="flex min-w-0 flex-col gap-2">
 							<Label>WAV Reference File</Label>
 							<Input
 								type="file"
@@ -122,11 +122,11 @@ export function VoicesView({
 				</LayerCard.Body>
 			</LayerCard>
 
-			<div className="grid grid-cols-1 gap-basalt-layout md:grid-cols-2">
+			<div className="grid min-w-0 grid-cols-1 gap-basalt-layout md:grid-cols-2">
 				{voices.map((voice) => {
 					const textValue = drafts[voice.id] ?? voice.referenceText
 					return (
-						<LayerCard key={voice.id} data-testid={`voice-card-${voice.id}`}>
+						<LayerCard key={voice.id} className="min-w-0" data-testid={`voice-card-${voice.id}`}>
 							<CardHeading
 								title={voice.displayName}
 								description={`${voice.id} · ${voice.sampleRate} Hz · ${formatDurationMs(voice.durationMs)} · ${formatBytes(voice.sizeBytes)}`}
@@ -145,7 +145,7 @@ export function VoicesView({
 								>
 									<track kind="captions" />
 								</audio>
-								<div className="font-mono text-basalt-xs text-basalt-muted-foreground">
+								<div className="truncate font-mono text-basalt-xs text-basalt-muted-foreground">
 									SHA-256 · {voice.audioSha256.slice(0, 16)}…
 								</div>
 								<Textarea
