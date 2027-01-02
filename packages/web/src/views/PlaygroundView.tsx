@@ -116,11 +116,11 @@ export function PlaygroundView({
 
 			<Tabs defaultValue="stt">
 				<TabsList>
-					<TabsTrigger value="stt" className="gap-2">
+					<TabsTrigger value="stt">
 						<Waves className="size-4" />
 						Speech-to-Text (STT)
 					</TabsTrigger>
-					<TabsTrigger value="tts" className="gap-2">
+					<TabsTrigger value="tts">
 						<Volume2 className="size-4" />
 						Text-to-Speech (TTS)
 					</TabsTrigger>
@@ -133,11 +133,11 @@ export function PlaygroundView({
 							description="Upload audio or run a synthetic sample; unsupported options return honest warnings."
 						/>
 						<LayerCard.Body className="space-y-4">
-							<div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-								<div className="flex flex-col gap-2">
+							<div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-3">
+								<div className="flex min-w-0 flex-col gap-2">
 									<Label>STT Model / Alias</Label>
 									<Select value={sttModel} onValueChange={setSttModel}>
-										<SelectTrigger>
+										<SelectTrigger className="min-w-0 [&>span]:truncate">
 											<SelectValue placeholder="Select STT model" />
 										</SelectTrigger>
 										<SelectContent>
@@ -150,10 +150,10 @@ export function PlaygroundView({
 										</SelectContent>
 									</Select>
 								</div>
-								<div className="flex flex-col gap-2">
+								<div className="flex min-w-0 flex-col gap-2">
 									<Label>Language</Label>
 									<Select value={sttLang} onValueChange={setSttLang}>
-										<SelectTrigger>
+										<SelectTrigger className="min-w-0 [&>span]:truncate">
 											<SelectValue />
 										</SelectTrigger>
 										<SelectContent>
@@ -164,7 +164,7 @@ export function PlaygroundView({
 										</SelectContent>
 									</Select>
 								</div>
-								<div className="flex flex-col gap-2">
+								<div className="flex min-w-0 flex-col gap-2">
 									<Label>Audio File (optional)</Label>
 									<Input
 										type="file"
@@ -193,7 +193,7 @@ export function PlaygroundView({
 						</LayerCard.Body>
 						{sttResult && (
 							<LayerCard.Well className="space-y-3">
-								<div className="flex flex-wrap items-center gap-2 whitespace-nowrap">
+								<div className="flex flex-wrap items-center gap-2">
 									<Badge tone="success">{sttResult.resolvedModel}</Badge>
 									<Badge tone="neutral">Decode {sttResult.decodeMs.toFixed(1)} ms</Badge>
 									<Badge tone="neutral">Queue {sttResult.queueMs.toFixed(1)} ms</Badge>
@@ -207,7 +207,7 @@ export function PlaygroundView({
 									{sttResult.response.text}
 								</p>
 								{sttResult.response.words && sttResult.response.words.length > 0 && (
-									<div className="flex flex-wrap gap-1 whitespace-nowrap">
+									<div className="flex flex-wrap gap-1">
 										{sttResult.response.words.map((w, idx) => (
 											<Badge key={`${w.word}-${idx}`} tone="neutral" variant="outline">
 												{w.word} · {w.start.toFixed(2)}s
@@ -227,11 +227,11 @@ export function PlaygroundView({
 							description="Synthesis keeps the model's native sample rate; long scripts route to async jobs."
 						/>
 						<LayerCard.Body className="space-y-4">
-							<div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-								<div className="flex flex-col gap-2">
+							<div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-3">
+								<div className="flex min-w-0 flex-col gap-2">
 									<Label>TTS Model / Alias</Label>
 									<Select value={ttsModel} onValueChange={setTtsModel}>
-										<SelectTrigger>
+										<SelectTrigger className="min-w-0 [&>span]:truncate">
 											<SelectValue placeholder="Select TTS model" />
 										</SelectTrigger>
 										<SelectContent>
@@ -244,10 +244,10 @@ export function PlaygroundView({
 										</SelectContent>
 									</Select>
 								</div>
-								<div className="flex flex-col gap-2">
+								<div className="flex min-w-0 flex-col gap-2">
 									<Label>Reference Voice</Label>
 									<Select value={ttsVoice} onValueChange={setTtsVoice}>
-										<SelectTrigger>
+										<SelectTrigger className="min-w-0 [&>span]:truncate">
 											<SelectValue placeholder="Select voice" />
 										</SelectTrigger>
 										<SelectContent>
@@ -259,7 +259,7 @@ export function PlaygroundView({
 										</SelectContent>
 									</Select>
 								</div>
-								<div className="flex flex-col gap-2">
+								<div className="flex min-w-0 flex-col gap-2">
 									<Label>Style Instructions (optional)</Label>
 									<Input
 										value={ttsInstructions}
@@ -270,7 +270,7 @@ export function PlaygroundView({
 							</div>
 
 							<div className="flex flex-col gap-2">
-								<div className="flex items-center justify-between">
+								<div className="flex flex-wrap items-center justify-between gap-2">
 									<Label>Input Text</Label>
 									<span className="font-mono text-basalt-xs tabular-nums text-basalt-muted-foreground">
 										~{ttsGuard.estimatedTokens} tokens
@@ -285,7 +285,7 @@ export function PlaygroundView({
 								/>
 							</div>
 
-							<div className="flex items-center justify-end gap-2">
+							<div className="flex flex-wrap items-center justify-end gap-2">
 								{ttsGuard.exceedsSyncLimit && (
 									<Button
 										variant="secondary"
@@ -312,7 +312,7 @@ export function PlaygroundView({
 						</LayerCard.Body>
 						{ttsResult && (
 							<LayerCard.Well className="space-y-3" data-testid="tts-audio-output">
-								<div className="flex flex-wrap items-center gap-2 whitespace-nowrap">
+								<div className="flex flex-wrap items-center gap-2">
 									<Badge tone="success">{ttsResult.resolvedModel}</Badge>
 									<Badge tone="info">{ttsResult.sampleRate} Hz Native</Badge>
 									<Badge tone="neutral">{ttsResult.durationMs} ms</Badge>

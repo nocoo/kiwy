@@ -154,7 +154,7 @@ export function ResourcesView({
 				title="Local Resources & Telemetry"
 				description="Live process footprint for the Kiwy control plane, loaded model workers, active workloads, and unified memory time-series."
 				actions={
-					<div className="flex items-center gap-2 whitespace-nowrap">
+					<>
 						<Badge tone={livePolling ? 'success' : 'neutral'} dot>
 							{livePolling ? `Live · ${vm.sampledAtLabel}` : 'Paused'}
 						</Badge>
@@ -166,7 +166,7 @@ export function ResourcesView({
 							<RefreshCw className="size-3.5" />
 							Sample
 						</Button>
-					</div>
+					</>
 				}
 			/>
 
@@ -205,8 +205,8 @@ export function ResourcesView({
 				/>
 			</StatGrid>
 
-			<div className="grid grid-cols-1 gap-basalt-layout xl:grid-cols-3">
-				<LayerCard className="flex flex-col">
+			<div className="grid min-w-0 grid-cols-1 gap-basalt-layout xl:grid-cols-3">
+				<LayerCard className="flex min-w-0 flex-col">
 					<CardHeading
 						title="Kiwy Memory Footprint Distribution"
 						description="Live physical footprint (incl. Metal GPU) split across control plane and active workers."
@@ -262,7 +262,7 @@ export function ResourcesView({
 					)}
 				</LayerCard>
 
-				<LayerCard className="flex flex-col xl:col-span-2">
+				<LayerCard className="flex min-w-0 flex-col xl:col-span-2">
 					<CardHeading
 						title="Live CPU Telemetry Timeline"
 						description="Model worker CPU% stacked per loaded model alongside control plane CPU% on a smooth rolling axis."
@@ -337,8 +337,8 @@ export function ResourcesView({
 				</LayerCard>
 			</div>
 
-			<div className="grid grid-cols-1 gap-basalt-layout xl:grid-cols-3">
-				<LayerCard>
+			<div className="grid min-w-0 grid-cols-1 gap-basalt-layout xl:grid-cols-3">
+				<LayerCard className="min-w-0">
 					<CardHeading
 						title="Unified Memory Allocation"
 						description="Host RAM split across Kiwy, loaded models, other apps, and free headroom."
@@ -371,14 +371,14 @@ export function ResourcesView({
 						<dl className="space-y-2 border-t border-basalt-border/60 pt-3 text-basalt-xs">
 							{vm.memorySlices.map((slice) => (
 								<div key={slice.key} className="flex items-center justify-between gap-2">
-									<dt className="flex items-center gap-2 text-basalt-muted-foreground">
+									<dt className="flex min-w-0 items-center gap-2 text-basalt-muted-foreground">
 										<span
 											className="size-2 shrink-0 rounded-basalt-full"
 											style={{ backgroundColor: slice.color }}
 										/>
-										<span>{slice.label}</span>
+										<span className="truncate">{slice.label}</span>
 									</dt>
-									<dd className="font-mono font-medium tabular-nums">
+									<dd className="shrink-0 font-mono font-medium tabular-nums">
 										{slice.formatted}{' '}
 										<span className="text-basalt-muted-foreground">({slice.percent}%)</span>
 									</dd>
@@ -394,16 +394,16 @@ export function ResourcesView({
 					</LayerCard.Body>
 				</LayerCard>
 
-				<LayerCard className="flex flex-col xl:col-span-2">
+				<LayerCard className="flex min-w-0 flex-col xl:col-span-2">
 					<CardHeading
 						title="Live Active Workloads & Process Inspector"
 						description="Real-time executing requests plus live worker diagnostics and recent console output."
 					/>
 					<LayerCard.Body className="flex min-h-0 flex-1 flex-col gap-4">
 						<div className="shrink-0 space-y-2">
-							<div className="flex items-center justify-between gap-2 whitespace-nowrap">
+							<div className="flex flex-wrap items-center justify-between gap-2">
 								<span className="flex items-center gap-2 text-basalt-xs font-medium text-basalt-muted-foreground">
-									<Zap className="size-3.5 text-basalt-warning" />
+									<Zap className="size-3.5 shrink-0 text-basalt-warning" />
 									In-Flight Inference &amp; Streaming ({vm.activeWorkloads.length})
 								</span>
 								<Badge tone={vm.activeWorkloads.length > 0 ? 'warning' : 'success'} dot>
@@ -422,14 +422,14 @@ export function ResourcesView({
 											key={wk.id}
 											className="flex flex-wrap items-center justify-between gap-2 rounded-basalt-md border border-basalt-border/60 bg-basalt-background/50 px-3 py-2 text-basalt-xs"
 										>
-											<div className="flex items-center gap-2">
+											<div className="flex min-w-0 flex-wrap items-center gap-2">
 												<TaskTag task={wk.task} />
 												<span className="font-mono font-medium">{wk.modelId}</span>
 												<span className="font-mono text-basalt-muted-foreground">
 													on {wk.runtimeId}
 												</span>
 											</div>
-											<div className="flex items-center gap-2 whitespace-nowrap">
+											<div className="flex items-center gap-2">
 												<Badge tone="warning" dot>
 													{wk.phase}
 												</Badge>
@@ -445,11 +445,11 @@ export function ResourcesView({
 
 						{inspectedRow && (
 							<div className="flex min-h-0 flex-1 flex-col gap-3 border-t border-basalt-border/60 pt-3">
-								<div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
-									<span className="flex items-center gap-2 text-basalt-xs font-medium text-basalt-muted-foreground">
-										<Terminal className="size-3.5" />
+								<div className="flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-2">
+									<span className="flex min-w-0 flex-wrap items-center gap-2 text-basalt-xs font-medium text-basalt-muted-foreground">
+										<Terminal className="size-3.5 shrink-0" />
 										Worker Log Stream ·{' '}
-										<span className="font-mono text-basalt-foreground">
+										<span className="truncate font-mono text-basalt-foreground">
 											{inspectedRow.runtime.runtimeId}
 										</span>
 									</span>
@@ -473,18 +473,18 @@ export function ResourcesView({
 											</span>
 										) : (
 											inspectedRow.runtime.recentLogs.map((log, i) => (
-												<div key={`${log.ts}-${i}`} className="flex gap-2">
+												<div key={`${log.ts}-${i}`} className="flex min-w-0 gap-2">
 													<span className="shrink-0 text-basalt-muted-foreground tabular-nums">
 														{formatTimeHms(log.ts)}
 													</span>
 													<span
-														className={
+														className={`min-w-0 break-words ${
 															log.stream === 'stderr'
 																? 'text-basalt-danger'
 																: log.stream === 'system'
 																	? 'text-basalt-info'
 																	: 'text-basalt-foreground'
-														}
+														}`}
 													>
 														{log.line}
 													</span>
@@ -509,7 +509,11 @@ export function ResourcesView({
 						</LayerCard.Description>
 					</div>
 				</LayerCard.Header>
-				<div data-basalt-table-container="" data-edge="attached" className="overflow-x-auto">
+				<div
+					data-basalt-table-container=""
+					data-edge="attached"
+					className="min-w-0 overflow-x-auto"
+				>
 					<Table density="compact">
 						<TableHeader>
 							<TableRow>

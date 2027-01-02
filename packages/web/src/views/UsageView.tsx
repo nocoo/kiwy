@@ -144,7 +144,7 @@ export function UsageView({
 							onChange={(e) => setUsageFilter((prev) => ({ ...prev, caller: e.target.value }))}
 							placeholder="Filter caller"
 							aria-label="Filter by caller"
-							className="w-44"
+							className="w-full sm:w-44"
 						/>
 						<Select
 							value={usageFilter.status}
@@ -152,7 +152,7 @@ export function UsageView({
 								setUsageFilter((prev) => ({ ...prev, status: v as UsageFilterState['status'] }))
 							}
 						>
-							<SelectTrigger className="w-36" aria-label="Filter by status">
+							<SelectTrigger className="w-full sm:w-36" aria-label="Filter by status">
 								<SelectValue />
 							</SelectTrigger>
 							<SelectContent>
@@ -170,7 +170,11 @@ export function UsageView({
 						description="Adjust the caller or status filter to see more audit events."
 					/>
 				) : (
-					<div data-basalt-table-container="" data-edge="attached" className="overflow-x-auto">
+					<div
+						data-basalt-table-container=""
+						data-edge="attached"
+						className="min-w-0 overflow-x-auto"
+					>
 						<Table density="compact">
 							<TableHeader>
 								<TableRow>
@@ -220,7 +224,7 @@ export function UsageView({
 											{ev.decodeMs ? `${ev.decodeMs.toFixed(1)} ms` : '—'} · {formatRtfx(ev.rtfx)}
 										</TableCell>
 										<TableCell className="align-middle">
-											<div className="flex flex-wrap items-center gap-1 whitespace-nowrap">
+											<div className="flex flex-wrap items-center gap-1">
 												{ev.warnings.map((w) => (
 													<Badge key={w} tone="warning">
 														{formatWarningLabel(w)}

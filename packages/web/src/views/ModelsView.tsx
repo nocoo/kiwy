@@ -198,7 +198,7 @@ export function ModelsView({
 							onChange={(e) => setFilter((prev) => ({ ...prev, query: e.target.value }))}
 							placeholder="Search model, family, or alias"
 							aria-label="Search models"
-							className="w-64"
+							className="w-full sm:w-64"
 						/>
 						<SegmentControl
 							aria-label="Task filter"
@@ -206,6 +206,7 @@ export function ModelsView({
 							onValueChange={(v) =>
 								setFilter((prev) => ({ ...prev, task: v as ModelFilterState['task'] }))
 							}
+							className="max-w-full"
 							options={[
 								{ value: 'all', label: 'All' },
 								{ value: 'stt', label: 'STT' },
@@ -228,7 +229,7 @@ export function ModelsView({
 								}))
 							}}
 						>
-							<SelectTrigger className="w-48" aria-label="Sort models">
+							<SelectTrigger className="w-full sm:w-48" aria-label="Sort models">
 								<SelectValue />
 							</SelectTrigger>
 							<SelectContent>
@@ -257,7 +258,11 @@ export function ModelsView({
 						description="Adjust the search text or filters."
 					/>
 				) : (
-					<div data-basalt-table-container="" data-edge="attached" className="overflow-x-auto">
+					<div
+						data-basalt-table-container=""
+						data-edge="attached"
+						className="min-w-0 overflow-x-auto"
+					>
 						<Table density="compact">
 							<TableHeader>
 								<TableRow>
@@ -427,8 +432,8 @@ export function ModelsView({
 				)}
 			</LayerCard>
 
-			<div className="grid grid-cols-1 gap-basalt-layout xl:grid-cols-2">
-				<LayerCard>
+			<div className="grid min-w-0 grid-cols-1 gap-basalt-layout xl:grid-cols-2">
+				<LayerCard className="min-w-0">
 					<CardHeading
 						title="Logical Aliases"
 						description="Stable names for downstream apps, e.g. stt/default, tts/default, tts/fast, alignment/default, diarization/default, audio-decision/default, audio-chat/default, and turn-detection/default."
@@ -437,12 +442,12 @@ export function ModelsView({
 						{aliases.map((alias) => (
 							<div
 								key={alias.alias}
-								className="flex items-center justify-between gap-3 rounded-basalt-md border border-basalt-border/60 bg-basalt-background/40 px-3 py-2"
+								className="flex flex-col gap-2 rounded-basalt-md border border-basalt-border/60 bg-basalt-background/40 px-3 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
 							>
 								<div className="flex min-w-0 items-center gap-2">
-									<Code>{alias.alias}</Code>
+									<Code className="truncate">{alias.alias}</Code>
 									<ArrowRight
-										className="size-3.5 shrink-0 text-basalt-muted-foreground"
+										className="hidden size-3.5 shrink-0 text-basalt-muted-foreground sm:block"
 										aria-hidden="true"
 									/>
 								</div>
@@ -453,7 +458,7 @@ export function ModelsView({
 									}
 								>
 									<SelectTrigger
-										className="w-64 [&>span]:truncate"
+										className="w-full min-w-0 sm:w-64 [&>span]:truncate"
 										aria-label={`Target for ${alias.alias}`}
 									>
 										<SelectValue />
@@ -468,16 +473,19 @@ export function ModelsView({
 								</Select>
 							</div>
 						))}
-						<div className="flex items-center gap-2 border-t border-basalt-border/60 pt-3">
+						<div className="flex flex-col gap-2 border-t border-basalt-border/60 pt-3 sm:flex-row sm:items-center">
 							<Input
 								value={newAliasName}
 								onChange={(e) => setNewAliasName(e.target.value)}
 								placeholder="e.g. stt/meeting"
 								aria-label="New alias name"
-								className="flex-1"
+								className="min-w-0 sm:flex-1"
 							/>
 							<Select value={newAliasTarget} onValueChange={setNewAliasTarget}>
-								<SelectTrigger className="w-48" aria-label="New alias target">
+								<SelectTrigger
+									className="w-full min-w-0 sm:w-48 [&>span]:truncate"
+									aria-label="New alias target"
+								>
 									<SelectValue placeholder="Target model" />
 								</SelectTrigger>
 								<SelectContent>
@@ -488,7 +496,11 @@ export function ModelsView({
 									))}
 								</SelectContent>
 							</Select>
-							<Button size="sm" onClick={() => void handleAddAlias()}>
+							<Button
+								size="sm"
+								className="self-end sm:self-auto"
+								onClick={() => void handleAddAlias()}
+							>
 								<Plus className="size-4" />
 								Bind
 							</Button>
@@ -496,7 +508,7 @@ export function ModelsView({
 					</LayerCard.Body>
 				</LayerCard>
 
-				<LayerCard>
+				<LayerCard className="min-w-0">
 					<CardHeading
 						title="Isolated Runtimes"
 						description="One isolated uv environment per engine, bound to loopback ports."
@@ -507,12 +519,12 @@ export function ModelsView({
 								key={rt.id}
 								className="flex items-center justify-between gap-3 rounded-basalt-md border border-basalt-border/60 bg-basalt-background/40 px-3 py-2"
 							>
-								<div className="min-w-0 space-y-1">
-									<div className="flex items-center gap-2 whitespace-nowrap">
+								<div className="min-w-0 flex-1 space-y-1">
+									<div className="flex min-w-0 flex-wrap items-center gap-2">
 										<span className="truncate text-basalt-sm font-medium">{rt.displayName}</span>
 										<RuntimeStatusBadge status={rt.status} />
 									</div>
-									<div className="font-mono text-basalt-xs text-basalt-muted-foreground">
+									<div className="truncate font-mono text-basalt-xs text-basalt-muted-foreground">
 										{formatDriverLabel(rt.driver)} · {formatResidencyLabel(rt.residency)} · :
 										{rt.port}
 									</div>
@@ -550,14 +562,13 @@ export function ModelsView({
 					{upgradeTarget && (
 						<div className="space-y-4">
 							<div className="space-y-2">
-								<div className="flex items-center justify-between gap-3">
+								<div className="flex flex-wrap items-center justify-between gap-3">
 									<span className="text-basalt-xs font-medium text-basalt-muted-foreground">
 										Agent Upgrade Prompt (includes repo paths, API &amp; smoke tests)
 									</span>
 									<Button
 										size="sm"
 										variant="default"
-										className="shrink-0 whitespace-nowrap"
 										onClick={() => void handleCopyUpgradePrompt()}
 									>
 										{promptCopied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
@@ -586,7 +597,6 @@ export function ModelsView({
 									<Button
 										size="sm"
 										variant="outline"
-										className="shrink-0 whitespace-nowrap"
 										disabled={!localSourceDir.trim()}
 										loading={busyId === `upgrade:${upgradeTarget.weightAssetId}`}
 										onClick={() => void handleApplyLocalUpgrade()}

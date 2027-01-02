@@ -120,8 +120,8 @@ export function OverviewView({
 				/>
 			</StatGrid>
 
-			<div className="grid grid-cols-1 gap-basalt-layout xl:grid-cols-3">
-				<LayerCard className="xl:col-span-2">
+			<div className="grid min-w-0 grid-cols-1 gap-basalt-layout xl:grid-cols-3">
+				<LayerCard className="min-w-0 xl:col-span-2">
 					<CardHeading
 						title="Disk Breakdown (Deduplicated)"
 						description="True on-disk usage across weights, isolated runtimes, voices, jobs, and reclaimable space."
@@ -160,19 +160,19 @@ export function OverviewView({
 					</LayerCard.Body>
 				</LayerCard>
 
-				<LayerCard>
+				<LayerCard className="min-w-0">
 					<CardHeading
 						title="Unified Memory Guard"
 						description="Host unified memory and worker footprint."
 					/>
 					<LayerCard.Body className="space-y-4">
 						<div className="space-y-2">
-							<div className="flex items-baseline justify-between text-basalt-sm">
+							<div className="flex items-baseline justify-between gap-2 text-basalt-sm">
 								<span className="text-basalt-muted-foreground">Host Memory Used</span>
 								<span className="font-medium tabular-nums">{vm.memoryUsedPercent}%</span>
 							</div>
 							<Progress value={vm.memoryUsedPercent} tone={vm.memoryTone} />
-							<div className="flex items-center justify-between text-basalt-xs text-basalt-muted-foreground tabular-nums">
+							<div className="flex flex-wrap items-center justify-between gap-2 text-basalt-xs text-basalt-muted-foreground tabular-nums">
 								<span>{vm.memoryAvailableFormatted} available</span>
 								<span>{vm.memoryTotalFormatted} total</span>
 							</div>
@@ -193,8 +193,8 @@ export function OverviewView({
 				</LayerCard>
 			</div>
 
-			<div className="grid grid-cols-1 gap-basalt-layout xl:grid-cols-3">
-				<LayerCard>
+			<div className="grid min-w-0 grid-cols-1 gap-basalt-layout xl:grid-cols-3">
+				<LayerCard className="min-w-0">
 					<CardHeading title="Gateway Endpoint" description="Loopback only · no authentication." />
 					<LayerCard.Body className="space-y-3">
 						<Code className="block w-full overflow-x-auto px-3 py-2">
@@ -217,7 +217,7 @@ export function OverviewView({
 					</LayerCard.Body>
 				</LayerCard>
 
-				<LayerCard className="xl:col-span-2">
+				<LayerCard className="min-w-0 xl:col-span-2">
 					<CardHeading
 						title="Cold Models"
 						description="Weights unused for 30+ days — candidates for safe cleanup."

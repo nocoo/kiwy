@@ -20,11 +20,7 @@ export function CardHeading({
 					<LayerCard.Description className="font-normal">{description}</LayerCard.Description>
 				) : null}
 			</div>
-			{actions ? (
-				<div className="flex shrink-0 flex-wrap items-center gap-2 whitespace-nowrap">
-					{actions}
-				</div>
-			) : null}
+			{actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
 		</LayerCard.Header>
 	)
 }

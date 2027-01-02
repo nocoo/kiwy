@@ -33,7 +33,7 @@ export function TaskTag({ task }: { task: ModelTask | 'job_tts' }) {
 	return (
 		<span
 			data-tag-color={color}
-			className={`basalt-ui inline-flex shrink-0 items-center rounded-basalt-full border basalt-inline basalt-capsule font-medium whitespace-nowrap ${TAG_COLORS[color].className}`}
+			className={`basalt-ui inline-flex max-w-full items-center rounded-basalt-full border basalt-inline basalt-capsule font-medium ${TAG_COLORS[color].className}`}
 		>
 			<Icon aria-hidden />
 			<span>{formatTaskLabel(task)}</span>
