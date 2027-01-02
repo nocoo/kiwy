@@ -2,6 +2,14 @@
 
 All notable changes to Kiwy are documented in this file.
 
+## [0.3.1] - 2027-01-02
+
+### Changed
+
+- **Basalt `3.10.5` Upgrade & Responsive Mobile Shell**: Upgraded `@nocoo/basalt` to `^3.10.5`, switched `AppFrame` from `layout="workspace"` to default responsive `<AppShell>` with `hidden shrink-0 md:flex` desktop rail, persistent `<SidebarDrawer>`, `<AppHeaderMenuButton className="md:hidden" />`, `<SidebarToggle mode="dismiss" />`, direct `<ContentIsland>`, `titleAs="span"`, L0 `html` background / `min-height: 100%`, and light/dark `theme-color` metadata (`a86011c`).
+- **Basalt 6-Zone Compliance & Mobile Narrow-Viewport Polish**: Stripped private Basalt CSS overrides, redundant `shrink-0 whitespace-nowrap` and `TabsTrigger` overrides, adopted native `PageHeader`, `Link`, `Button`, and surface `SegmentControl`, and added `min-w-0` / responsive stacking across forms, alias bindings, and telemetry panels for zero overflow down to `320px` (`0a32dfc`, `20ddb28`, `cf6936f`, `961588d`, `522a9af`, `a86011c`).
+- **Toolchain & Dependency Updates**: Updated `@playwright/test` (`1.66.1`), `@vitejs/plugin-react` (`6.4.0`), `vite` (`8.4.6`), `@types/react` (`19.3.4`), and `@types/bun` (`^1.5.0`) (`6fc7a3e`–`952d50e`).
+
 ## [0.3.0] - 2026-12-23
 
 ### Added
